@@ -7,20 +7,37 @@ final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private var engine = AVSpeechSynthesizer()
     private var current: AVSpeechUtterance?
     private var startupTimer: Timer?
-    @Published private(set) var speaking = false
+    @Published private(set) var speaking = false {
+        didSet {
+            if !speaking {
+                highlightedWord = nil
+                spokenText = ""
+            }
+        }
+    }
+    private(set) var spokenText = ""
+    @Published private(set) var highlightedWord: NSRange?
     @Published private(set) var status = "Ready"
     @Published private(set) var progress: Double = 0
     @Published private(set) var problem: String?
     @Published private(set) var details = ""
+    @Published private(set) var settingUp = false
     private var kokoroSelected = false
+    // Clear this as soon as the first sample is scheduled. Falling back after
+    // that point would repeat text, including replies read from the queue.
+    private var pendingMandarin: (text: String, speed: Double)?
     var heartReady: Bool { kokoro.ready }
-    private lazy var kokoro: Kokoro = {
-        let voice = Kokoro()
-        voice.onEvent = { [weak self] event in self?.update(event) }
-        return voice
-    }()
+    var mandarinReady: Bool { kokoro.mandarinReady }
+    private let kokoro: Kokoro
+
+    init(kokoro: Kokoro = Kokoro()) {
+        self.kokoro = kokoro
+        super.init()
+        kokoro.onEvent = { [weak self] event in self?.update(event) }
+    }
 
     func selectVoice(_ voiceID: String) {
+        guard !settingUp else { return }
         if speaking { stop() }
         problem = nil
         details = ""
@@ -39,19 +56,30 @@ final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             status = "Loading…"
         case .ready:
             status = "Ready"
-            details = "Kokoro af_heart · CPU · Model loaded"
+            details = kokoro.mandarinReady ? "Kokoro · Heart and Xiaoxiao · CPU" : "Kokoro · Heart · CPU"
         case .generating:
             status = "Generating…"
+        case let .highlight(range):
+            highlightedWord = range
         case let .playing(fraction):
+            pendingMandarin = nil
             status = "Speaking"
             progress = fraction
             details = metrics
         case .finished:
+            pendingMandarin = nil
             speaking = false
             status = "Ready"
             progress = 0
             details = metrics
         case let .failure(message):
+            if let reply = pendingMandarin, let local = Self.mandarin {
+                pendingMandarin = nil
+                kokoroSelected = false
+                _ = speakMandarinFallback(reply.text, speed: reply.speed, voice: local)
+                return
+            }
+            pendingMandarin = nil
             speaking = false
             status = "Try again"
             progress = 0
@@ -62,7 +90,7 @@ final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     private var metrics: String {
         guard let latency = kokoro.firstAudio, let pid = kokoro.pid else { return "" }
-        return String(format: "CPU · First audio %.2f s (%.2f s chunk) · Played %d of %d · Worker %d",
+        return kokoro.voice.rawValue + String(format: " · CPU · First audio %.2f s (%.2f s chunk) · Played %d of %d · Worker %d",
                       latency, kokoro.firstDuration, kokoro.played, kokoro.chunks, pid)
     }
 
@@ -79,8 +107,12 @@ final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         ?? voices.first { $0.name == "Karen" }
         ?? voices.first { $0.language.hasPrefix("en-") }
 
-    // Heart is monolingual. Route a Han reply as a whole so punctuation
-    // and short embedded English names keep their natural pauses.
+    // Heart and Xiaoxiao share a model. Never override an explicit system voice.
+    static func kokoroVoice(for text: String, voiceID: String) -> Kokoro.Voice? {
+        guard voiceID == Kokoro.voiceID else { return nil }
+        return needsMandarin(text) ? .xiaoxiao : .heart
+    }
+
     static func needsMandarin(_ text: String) -> Bool {
         var han = false
         for scalar in text.unicodeScalars {
@@ -136,28 +168,39 @@ final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     /// Call on the main thread. A fresh reply replaces any unfinished reply.
     @discardableResult
     func speak(_ text: String, voiceID: String = "", speed: Double = 1) -> Bool {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        let text = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        guard !settingUp, !text.isEmpty else { return false }
         if speaking { stop() }
+        spokenText = text
+        let failedStartup = problem != nil && !kokoro.ready
         problem = nil
         details = ""
-        var resolved = voiceID
-        if voiceID == Kokoro.voiceID && Self.needsMandarin(text) {
-            guard let local = Self.mandarin else {
-                status = "Try another voice"
-                problem = "Heart needs an installed Mandarin system voice for Chinese text. Check System Settings → Accessibility → Spoken Content."
-                return false
+        let speaker = Self.kokoroVoice(for: text, voiceID: voiceID)
+        kokoroSelected = speaker != nil
+        if let speaker {
+            if speaker == .xiaoxiao {
+                if (failedStartup || (kokoro.ready && !kokoro.mandarinReady)), let local = Self.mandarin {
+                    kokoroSelected = false
+                    return speakMandarinFallback(text, speed: speed, voice: local)
+                }
+                pendingMandarin = (text, speed)
             }
-            resolved = local.identifier
-            details = "Mandarin · \(local.name) · macOS"
-        }
-        kokoroSelected = resolved == Kokoro.voiceID
-        if kokoroSelected {
             speaking = true
             status = kokoro.ready ? "Generating…" : "Loading…"
-            kokoro.speak(text, speed: speed)
+            kokoro.speak(text, speed: speed, voice: speaker)
             return problem == nil
         }
-        guard let next = Self.utterance(text, voiceID: resolved, speed: speed) else {
+        return speakMac(text, voiceID: voiceID, speed: speed)
+    }
+
+    private func speakMandarinFallback(_ text: String, speed: Double, voice: AVSpeechSynthesisVoice) -> Bool {
+        details = "Xiaoxiao unavailable · \(voice.name) · macOS"
+        return speakMac(text, voiceID: voice.identifier, speed: speed)
+    }
+
+    private func speakMac(_ text: String, voiceID: String, speed: Double) -> Bool {
+        guard let next = Self.utterance(text, voiceID: voiceID, speed: speed) else {
+            speaking = false
             status = "Try another voice"
             problem = "No compatible Mac voice is available. Add a system voice or select Kokoro."
             return false
@@ -179,6 +222,7 @@ final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     func stop() {
         startupTimer?.invalidate()
+        pendingMandarin = nil
         if kokoroSelected {
             kokoro.stop()
             details = ""
@@ -195,6 +239,24 @@ final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         kokoro.shutdown()
     }
 
+    func beginSetup() {
+        shutdown()
+        settingUp = true
+        status = "Setting up Mandarin…"
+        problem = nil
+        details = ""
+    }
+
+    func endSetup(success: Bool, voiceID: String) {
+        settingUp = false
+        if success {
+            selectVoice(voiceID)
+        } else {
+            status = "Setup incomplete"
+            problem = "Mandarin setup didn’t finish. Choose Speech → Set Up Mandarin to try again."
+        }
+    }
+
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
         DispatchQueue.main.async {
             guard self.current === utterance else { return }
@@ -207,6 +269,9 @@ final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                            utterance: AVSpeechUtterance) {
         DispatchQueue.main.async {
             guard self.current === utterance else { return }
+            guard range.location >= 0, range.length > 0, range.location <= self.spokenText.utf16.count,
+                  range.length <= self.spokenText.utf16.count - range.location else { return }
+            self.highlightedWord = range
             self.progress = min(1, Double(NSMaxRange(range)) / Double(utterance.speechString.utf16.count))
         }
     }

@@ -55,6 +55,9 @@ final class DiveSpeak: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NotificationCenter.default.addObserver(self, selector: #selector(willClose),
                                                 name: NSWindow.willCloseNotification, object: window)
         showPanel()
+        if CommandLine.arguments.contains("--setup-mandarin") {
+            DispatchQueue.main.async { self.setupMandarin() }
+        }
     }
 
     /// Anchor to the nearer edges, and restore the compact position unless
@@ -97,12 +100,62 @@ final class DiveSpeak: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         reader.toggle(speech, voiceID: UserDefaults.standard.string(forKey: "voice") ?? "")
     }
     @objc private func togglePin() { panel.pinned.toggle() }
+    @objc private func setupMandarin() {
+        guard !speech.settingUp, !speech.speaking, !reader.enabled,
+              let resources = Bundle.main.resourceURL else { return }
+        let setup = MandarinSetup(python: Kokoro.pythonURL, resources: resources)
+        let picker = NSOpenPanel()
+        picker.title = "Set Up Mandarin"
+        picker.message = "Choose the trusted .venv folder DiveSpeak already uses. Only that environment can be updated."
+        picker.prompt = "Choose .venv"
+        picker.canChooseDirectories = true
+        picker.canChooseFiles = false
+        picker.canCreateDirectories = false
+        picker.allowsMultipleSelection = false
+        picker.showsHiddenFiles = true
+        picker.directoryURL = setup.folder.deletingLastPathComponent()
+        guard picker.runModal() == .OK, let selection = picker.url else { return }
+        guard setup.accepts(selection) else {
+            let notice = NSAlert()
+            notice.messageText = "Choose the configured .venv folder"
+            notice.informativeText = setup.folder.path
+            notice.runModal()
+            return
+        }
+        let confirm = NSAlert()
+        confirm.messageText = "Use Xiaoxiao for Mandarin?"
+        confirm.informativeText = """
+            \(setup.folder.path)
+
+            Install missing PyPI packages here only (jieba, ordered-set, pypinyin, cn2an, pypinyin-dict and proces). Verify Xiaoxiao, downloading it from hexgrad/Kokoro-82M only if missing. Test both voices locally without playing sound.
+            """
+        confirm.addButton(withTitle: "Install & Test")
+        confirm.addButton(withTitle: "Cancel")
+        confirm.addButton(withTitle: "Playback Only")
+        let choice = confirm.runModal()
+        if choice == .alertThirdButtonReturn {
+            speech.shutdown()
+            speech.selectVoice(UserDefaults.standard.string(forKey: "voice") ?? "")
+            return
+        }
+        guard choice == .alertFirstButtonReturn else { return }
+        speech.beginSetup()
+        Task {
+            let result = await Task.detached(priority: .userInitiated) { setup.run(in: selection) }.value
+            speech.endSetup(success: result.success, voiceID: UserDefaults.standard.string(forKey: "voice") ?? "")
+            let notice = NSAlert()
+            notice.messageText = result.success ? "Xiaoxiao is ready" : "Mandarin setup stopped"
+            notice.informativeText = result.message
+            notice.runModal()
+        }
+    }
     @objc private func toggleView() { panel.toggle() }
     @objc private func closePanel() { window.close() }
     @objc private func minimize() { window.miniaturize(nil) }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(setupMandarin): return !speech.settingUp && !speech.speaking && !reader.enabled
         case #selector(togglePin): item.state = panel.pinned ? .on : .off
         case #selector(toggleView): item.title = panel.expanded ? "Compact View" : "Expand Panel"
         case #selector(autoRead): item.title = reader.enabled ? "Turn Off Auto-read" : "Auto-read Skydive…"
@@ -136,6 +189,7 @@ final class DiveSpeak: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let commands = submenu("Speech")
         commands.addItem(withTitle: "Stop Speaking", action: #selector(stop), keyEquivalent: ".").target = self
         commands.addItem(withTitle: "Auto-read Skydive…", action: #selector(autoRead), keyEquivalent: "").target = self
+        commands.addItem(withTitle: "Set Up Mandarin…", action: #selector(setupMandarin), keyEquivalent: "").target = self
         commands.addItem(withTitle: "Expand Panel", action: #selector(toggleView), keyEquivalent: "e").target = self
         commands.addItem(withTitle: "Keep on Top", action: #selector(togglePin), keyEquivalent: "").target = self
         let windows = submenu("Window")
@@ -147,7 +201,7 @@ final class DiveSpeak: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 }
 
 final class PanelLayout: ObservableObject {
-    static let bar = NSSize(width: 308, height: 44)
+    static let bar = NSSize(width: 368, height: 42)
     // Leave space for a soft, custom shadow on all four sides of the bar.
     static let compact = NSSize(width: bar.width + 16, height: bar.height + 16)
     static let full = NSSize(width: 480, height: 458)

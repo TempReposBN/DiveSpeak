@@ -82,7 +82,7 @@ struct SpeakerPanel: View {
 
     private var statusDot: some View {
         Circle().fill(statusColor)
-            .frame(width: panel.expanded ? 9 : 6, height: panel.expanded ? 9 : 6)
+            .frame(width: 9, height: 9)
             .overlay(Circle().strokeBorder(.black.opacity(0.06), lineWidth: 0.8))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(statusLabel))
@@ -92,82 +92,137 @@ struct SpeakerPanel: View {
 
     private var disclosure: some View {
         Button { panel.toggle() } label: {
-            Image(systemName: panel.expanded ? "chevron.up" : "chevron.down")
-                .font(.system(size: panel.expanded ? 13 : 12, weight: .semibold))
-                .foregroundStyle(panel.expanded ? quiet : Color(nsColor: .secondaryLabelColor))
-                .frame(width: panel.expanded ? 30 : 36, height: panel.expanded ? 30 : 38)
-                .contentShape(Rectangle())
+            Image(systemName: "chevron.up")
+                .font(.system(size: 13, weight: .semibold)).foregroundStyle(quiet)
+                .frame(width: 30, height: 30).contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
-        .accessibilityLabel(panel.expanded ? "Collapse panel" : "Expand panel")
-        .help(panel.expanded ? "Compact view (⌘E)" : "Expand panel (⌘E)")
+        .accessibilityLabel("Collapse panel")
+        .help("Compact view (⌘E)")
+    }
+
+    private var voiceSettings: some View {
+        Button { panel.toggle() } label: {
+            HStack(spacing: 7) {
+                if speech.settingUp || speech.status == "Loading…" {
+                    ProgressView().controlSize(.small).frame(width: 19)
+                } else {
+                    Image(systemName: "speaker.wave.2")
+                        .font(.system(size: 16, weight: .medium))
+                        .overlay(alignment: .topTrailing) {
+                            if speech.problem != nil {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(.orange).background(barColor, in: Circle())
+                                    .offset(x: 4, y: -5)
+                            }
+                        }
+                }
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
+            }
+            .foregroundStyle(Color(nsColor: .labelColor).opacity(0.87))
+            .frame(width: 59, height: PanelLayout.bar.height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .overlay(BarDragArea { panel.toggle() }.accessibilityHidden(true))
+        .accessibilityLabel("Voice settings")
+        .accessibilityValue(Text("\(voiceName), \(statusLabel)"))
+        .help("Click for voice settings (⌘E) or drag to move · \(statusHelp)")
     }
 
     private var compactAction: some View {
-        Button {
+        let active = canStop || !empty
+        return Button {
             if canStop { stop() } else { submit() }
         } label: {
-            Image(systemName: canStop ? "stop.fill" : "play.fill")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(Color(nsColor: .labelColor))
-                .opacity(canStop || !empty ? 0.84 : (contrast == .increased ? 0.65 : 0.39))
-                .frame(width: 38, height: 38)
-                .contentShape(Rectangle())
+            ZStack {
+                Circle().fill(active ? Color(nsColor: .systemBlue) :
+                    Color(nsColor: .labelColor).opacity(dark ? 0.12 : 0.075))
+                if canStop {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(.white).frame(width: 11, height: 11)
+                } else {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(active ? .white :
+                            Color(nsColor: .labelColor).opacity(contrast == .increased ? 0.65 : 0.33))
+                        .offset(x: 0.8)
+                }
+            }
+            .frame(width: 30, height: 30)
+            .frame(width: 40, height: PanelLayout.bar.height)
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
-        .disabled(!canStop && empty)
-        .accessibilityLabel(canStop ? "Stop" : "Start")
-        .help(canStop ? (reader.enabled ? "Stop speech and Auto-read (Esc)" : "Stop (Esc)") : "Start speaking (Return)")
+        .disabled(!active)
+        .accessibilityLabel(canStop ? "Stop" : "Play")
+        .help(canStop ? (reader.enabled ? "Stop speech and Auto-read (Esc)" : "Stop (Esc)") : "Play (Return)")
     }
+
+    private var compactField: some View {
+        let following = speech.speaking && reply.isEmpty
+        let prompt = speech.settingUp ? speech.status : (reader.enabled ? reader.state : "Type or paste text")
+        return TextField("", text: $reply)
+            .textFieldStyle(.plain)
+            .font(.system(size: 16))
+            .foregroundStyle(Color(nsColor: .labelColor))
+            .tint(following ? Color.clear : Color(nsColor: .systemBlue))
+            .accessibilityLabel("Spoken reply")
+            .accessibilityHint("Type or paste text. Press Return to play.")
+            .focused($editing)
+            .onSubmit(submit)
+            .padding(.horizontal, 3)
+            .frame(maxWidth: .infinity, minHeight: 32)
+            .overlay(alignment: .leading) {
+                if following {
+                    // Leave the editor focused. A new draft takes priority immediately.
+                    PlaybackLine(text: speech.spokenText, highlight: speech.highlightedWord)
+                        .background(barColor)
+                        .allowsHitTesting(false)
+                } else if reply.isEmpty {
+                    Text(prompt)
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color(nsColor: .labelColor).opacity(contrast == .increased ? 0.65 : 0.43))
+                        .padding(.leading, 4).lineLimit(1)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .clipped()
+            .padding(.leading, 9)
+            .contentShape(Rectangle())
+            .onTapGesture { editing = true }
+            .overlay {
+                if reply.isEmpty {
+                    BarDragArea { editing = true }.accessibilityHidden(true)
+                }
+            }
+    }
+
+    private var barColor: Color { Color(rgb: dark ? 0x292A2D : 0xFBFBFD) }
 
     private var compact: some View {
         let bar = RoundedRectangle(cornerRadius: 11, style: .continuous)
-        let edge = Color(nsColor: .labelColor).opacity(contrast == .increased ? 0.46 : 0.17)
+        let edge = Color(nsColor: .labelColor).opacity(contrast == .increased ? 0.46 : 0.15)
         return HStack(spacing: 0) {
-            disclosure
-            HStack(spacing: 2) {
-                TextField("", text: $reply)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 14))
-                    .foregroundStyle(Color(nsColor: .labelColor))
-                    .tint(Color(nsColor: .controlAccentColor))
-                    .accessibilityLabel("Spoken reply")
-                    .focused($editing)
-                    .onSubmit(submit)
-                    // Keep the prompt anchored when a long reply scrolls the field editor.
-                    .overlay(alignment: .leading) {
-                        if reply.isEmpty {
-                            Text(reader.enabled ? reader.state : "Text to speak")
-                                .font(.system(size: 14))
-                                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                                .padding(.leading, 2)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    .padding(.leading, 9)
-                    .frame(maxWidth: .infinity, minHeight: 32)
-                    .contentShape(Rectangle())
-                    .onTapGesture { editing = true }
-                if reader.enabled && !empty && !speech.speaking {
-                    Button(action: stop) {
-                        Image(systemName: "text.viewfinder").font(.system(size: 14, weight: .medium))
-                            .frame(width: 28, height: 38).contentShape(Rectangle())
-                    }.buttonStyle(PressStyle()).foregroundStyle(Color(nsColor: .controlAccentColor))
-                    .accessibilityLabel("Turn off Auto-read").help("Turn off Auto-read")
-                }
-                compactAction
+            voiceSettings
+            Rectangle().fill(edge).frame(width: 1, height: 25)
+            compactField
+            if reader.enabled && !empty && !speech.speaking {
+                Button(action: stop) {
+                    Image(systemName: "text.viewfinder").font(.system(size: 14, weight: .medium))
+                        .frame(width: 28, height: 38).contentShape(Rectangle())
+                }.buttonStyle(PressStyle()).foregroundStyle(Color(nsColor: .systemBlue))
+                .accessibilityLabel("Turn off Auto-read").help("Turn off Auto-read")
             }
-            .overlay(alignment: .topLeading) {
-                statusDot.padding(.top, 3)
-            }
+            compactAction.padding(.trailing, 4)
         }
-        .padding(.horizontal, 2)
         .frame(width: PanelLayout.bar.width, height: PanelLayout.bar.height)
         .background {
-            bar.fill(Color(nsColor: .windowBackgroundColor))
-                .overlay(bar.strokeBorder(edge, lineWidth: 1 / displayScale))
-                .shadow(color: .black.opacity(dark ? 0.22 : 0.1), radius: 3, y: 1)
+            bar.fill(barColor)
+                .overlay(bar.strokeBorder(edge, lineWidth: max(1 / displayScale, 0.75)))
+                .shadow(color: .black.opacity(dark ? 0.25 : 0.09), radius: 4, y: 2)
         }
         .frame(width: PanelLayout.compact.width, height: PanelLayout.compact.height)
         .onAppear { DispatchQueue.main.async { editing = true } }
@@ -261,7 +316,9 @@ struct SpeakerPanel: View {
     }
 
     private var voiceName: String {
-        if voiceID == Kokoro.voiceID { return "Kokoro · Heart (US)" }
+        if voiceID == Kokoro.voiceID {
+            return speech.mandarinReady ? "Kokoro · Heart + Xiaoxiao" : "Kokoro · Heart (US)"
+        }
         if let voice = Self.voices.first(where: { $0.identifier == voiceID }) {
             return "\(voice.name) (\(voice.language))"
         }
@@ -300,13 +357,13 @@ struct SpeakerPanel: View {
             selector("Voice", value: voiceName) {
                 Picker("Voice", selection: $voiceID) {
                     Text("Auto (\((Speech.english ?? Speech.voices.first)?.name ?? "Unavailable"))").tag("")
-                    Text("Kokoro · Heart (US)").tag(Kokoro.voiceID)
+                    Text(speech.mandarinReady ? "Kokoro · Heart + Xiaoxiao" : "Kokoro · Heart (US)").tag(Kokoro.voiceID)
                     Divider()
                     ForEach(Self.voices, id: \.identifier) { voice in
                         Text("\(voice.name) (\(voice.language))").tag(voice.identifier)
                     }
                 }.pickerStyle(.inline).labelsHidden()
-            }.help("Heart uses local CPU speech for English and an installed Mandarin voice for Chinese. Auto selects a Mac voice by language.")
+            }.help("Kokoro uses Heart for English and Xiaoxiao for Chinese. If Xiaoxiao is unavailable, an installed Mandarin voice takes over. Set up Mandarin in the Speech menu.")
             selector("Speed", value: speed.formatted() + "×") {
                 Picker("Speed", selection: $speed) {
                     ForEach(Self.rates, id: \.self) { rate in Text(rate.formatted() + "×").tag(rate) }
@@ -391,11 +448,13 @@ struct SpeakerPanel: View {
             }
         }
         .foregroundStyle(ink)
+        .disabled(speech.settingUp)
         .onAppear {
             guard !initialized else { return }
             initialized = true
             if voiceID != Kokoro.voiceID && !Self.voices.contains(where: { $0.identifier == voiceID }) { voiceID = "" }
-            speech.selectVoice(voiceID)
+            // Let a setup launch show the picker before Python accesses Documents.
+            if !CommandLine.arguments.contains("--setup-mandarin") { speech.selectVoice(voiceID) }
         }
         .onChange(of: voiceID) { _, value in reader.stop(); speech.selectVoice(value) }
         .onChange(of: speech.speaking) { _, speaking in
@@ -408,6 +467,34 @@ struct SpeakerPanel: View {
             if !panel.expanded, (note.object as? NSWindow)?.title == "DiveSpeak" { editing = true }
         }
         .onExitCommand { if speech.speaking || reader.enabled { stop() } }
+    }
+}
+
+/// Clicks keep their normal action. Once the pointer moves, AppKit takes over
+/// the window drag, including transitions between displays and Spaces.
+private struct BarDragArea: NSViewRepresentable {
+    let click: () -> Void
+    func makeNSView(context: Context) -> Handle { Handle() }
+    func updateNSView(_ view: Handle, context: Context) { view.click = click }
+
+    final class Handle: NSView {
+        var click: (() -> Void)?
+        private var down: NSEvent?
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) { down = event }
+        override func mouseDragged(with event: NSEvent) {
+            guard let initial = down else { return }
+            let a = initial.locationInWindow, b = event.locationInWindow
+            guard hypot(a.x - b.x, a.y - b.y) >= 3 else { return }
+            down = nil
+            window?.performDrag(with: initial)
+        }
+        override func mouseUp(with event: NSEvent) {
+            guard down != nil else { return }
+            down = nil
+            if bounds.contains(convert(event.locationInWindow, from: nil)) { click?() }
+        }
     }
 }
 

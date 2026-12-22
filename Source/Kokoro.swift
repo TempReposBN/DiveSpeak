@@ -1,6 +1,12 @@
 import AVFoundation
 import Foundation
 
+/// Offsets are UTF-16 in the normalized reply. Times are seconds in one PCM buffer.
+struct WordCue: Decodable {
+    let start, end: Int
+    let time, until: Double
+}
+
 /// A private pipe connects the app to one local CPU worker. No text or audio goes to disk.
 private final class KokoroWorker {
     struct Reply: Decodable {
@@ -9,6 +15,8 @@ private final class KokoroWorker {
         var pcm: Data?
         var progress: Double?
         var message: String?
+        var mandarin: Bool?
+        var words: [WordCue]?
     }
 
     let process = Process()
@@ -53,7 +61,7 @@ private final class KokoroWorker {
                     }
                 }
                 DispatchQueue.main.async { [weak self] in
-                    self?.failed?("Kokoro stopped. Check the Python environment and its permissions, then retry.")
+                    self?.failed?("Kokoro stopped. If Python is in Documents, choose Speech → Set Up Mandarin to select the environment. Otherwise check the README.")
                 }
             } catch {
                 DispatchQueue.main.async { [weak self] in
@@ -91,8 +99,12 @@ private final class KokoroWorker {
 /// can be outstanding. At most two chunks are scheduled, including the current one.
 final class Kokoro {
     static let voiceID = "kokoro.af_heart"
+    enum Voice: String {
+        case heart = "af_heart", xiaoxiao = "zf_xiaoxiao"
+    }
     enum Event {
         case loading, ready, generating, playing(Double), finished, failure(String)
+        case highlight(NSRange?)
     }
 
     var onEvent: ((Event) -> Void)?
@@ -100,13 +112,22 @@ final class Kokoro {
     private let script: URL?
     private var worker: KokoroWorker?
     private(set) var ready = false
+    private(set) var mandarinReady = false
+    private(set) var voice: Voice = .heart
     private var timeout: Timer?
     private var playbackTimeout: Timer?
     private var number = 0
     private var active: Int?
     private var pending: [String: Any]?
     private var waitingFor: Int?
-    private var remaining: [Double] = []
+    private struct Chunk {
+        let start, duration: Double
+        let words: [WordCue]
+    }
+    private var remaining: [Chunk] = []
+    private var wordTimer: Timer?
+    private var highlight: NSRange?
+    private var textLength = 0
     private var exhausted = false
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
@@ -121,7 +142,7 @@ final class Kokoro {
     // An existing virtual environment can be selected locally without changing the source.
     static var pythonURL: URL {
         if let path = UserDefaults.standard.string(forKey: "KokoroPython"), path.hasPrefix("/") {
-            return URL(fileURLWithPath: path)
+            return URL(fileURLWithPath: path, isDirectory: false)
         }
         return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/DiveSpeak/.venv/bin/python")
@@ -159,15 +180,18 @@ final class Kokoro {
         }
     }
 
-    func speak(_ text: String, speed: Double) {
+    func speak(_ text: String, speed: Double, voice: Voice = .heart) {
         stop()
+        self.voice = voice
+        textLength = text.utf16.count
         started = ProcessInfo.processInfo.systemUptime
         firstAudio = nil
         chunks = 0
         played = 0
         number += 1
         active = number
-        pending = ["op": "speak", "id": number, "text": text, "speed": min(1.4, max(0.7, speed))]
+        pending = ["op": "speak", "id": number, "text": text,
+                   "speed": min(1.4, max(0.7, speed)), "voice": voice.rawValue]
         prepare()
         if ready { onEvent?(.generating) }
         requestIfNeeded()
@@ -175,6 +199,10 @@ final class Kokoro {
 
     private func requestIfNeeded() {
         guard ready, let id = active, waitingFor == nil, !exhausted, remaining.count < 2 else { return }
+        if voice == .xiaoxiao && !mandarinReady {
+            fail("Xiaoxiao requires Speech → Set Up Mandarin.", restart: false)
+            return
+        }
         worker?.send(pending ?? ["op": "next", "id": id])
         pending = nil
         waitingFor = id
@@ -188,6 +216,7 @@ final class Kokoro {
                 return
             }
             timeout?.invalidate()
+            mandarinReady = reply.mandarin == true
             ready = true
             onEvent?(active == nil ? .ready : .generating)
             requestIfNeeded()
@@ -208,12 +237,12 @@ final class Kokoro {
                 fail("Kokoro returned invalid audio. Please retry.")
                 return
             }
-            do { try play(buffer, id: id, progress: progress) }
+            do { try play(buffer, id: id, progress: progress, words: reply.words ?? []) }
             catch { fail("Can’t play audio. Check your Mac’s output device and retry.") }
             requestIfNeeded()
         case "done":
             exhausted = true
-            if chunks == 0 { fail("Kokoro couldn’t pronounce that text. Try an English sentence."); return }
+            if chunks == 0 { fail("Kokoro couldn’t pronounce that text. Try another voice."); return }
             finishIfDrained()
         case "error":
             fail(reply.message ?? "Kokoro couldn’t generate this reply.", restart: false)
@@ -236,20 +265,52 @@ final class Kokoro {
         return buffer
     }
 
-    private func play(_ buffer: AVAudioPCMBuffer, id: Int, progress: Double) throws {
+    private var renderedSeconds: Double {
+        guard player.isPlaying, let render = player.lastRenderTime,
+              let time = player.playerTime(forNodeTime: render), time.sampleRate > 0 else { return 0 }
+        return Double(time.sampleTime) / time.sampleRate
+    }
+
+    private func followAudio() {
+        // The next chunk can be ready well before it is audible. Track the
+        // player's clock, including device latency, independently of inference.
+        let now = renderedSeconds - player.outputPresentationLatency
+        let chunk = remaining.last { $0.start <= now }
+        var range: NSRange?
+        if let chunk {
+            let elapsed = now - chunk.start
+            if let word = chunk.words.first(where: { $0.time <= elapsed && elapsed < $0.until }) {
+                range = NSRange(location: word.start, length: word.end - word.start)
+            }
+        }
+        if range != highlight {
+            highlight = range
+            onEvent?(.highlight(range))
+        }
+        if remaining.isEmpty {
+            wordTimer?.invalidate()
+            wordTimer = nil
+        }
+    }
+
+    private func play(_ buffer: AVAudioPCMBuffer, id: Int, progress: Double, words: [WordCue]) throws {
         if player.engine == nil {
             engine.attach(player)
             engine.connect(player, to: engine.mainMixerNode, format: format)
         }
         if !engine.isRunning { try engine.start() }
         let duration = Double(buffer.frameLength) / format.sampleRate
-        remaining.append(duration)
+        let start = max(renderedSeconds, remaining.last.map { $0.start + $0.duration } ?? 0)
+        let valid = words.filter { 0 <= $0.start && $0.start < $0.end && $0.end <= textLength &&
+            $0.time >= 0 && $0.time < $0.until && $0.time < duration }
+        remaining.append(Chunk(start: start, duration: duration, words: valid))
         chunks += 1
         player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self, self.active == id else { return }
                 self.played += 1
                 self.remaining.removeFirst()
+                self.followAudio()
                 self.watchPlayback()
                 self.onEvent?(.playing(min(0.99, progress)))
                 self.finishIfDrained()
@@ -257,6 +318,11 @@ final class Kokoro {
             }
         }
         if !player.isPlaying { player.play() }
+        if wordTimer == nil && !valid.isEmpty {
+            let timer = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in self?.followAudio() }
+            RunLoop.main.add(timer, forMode: .common)
+            wordTimer = timer
+        }
         if remaining.count == 1 { watchPlayback() }
         if firstAudio == nil {
             firstAudio = ProcessInfo.processInfo.systemUptime - started
@@ -267,7 +333,7 @@ final class Kokoro {
 
     private func watchPlayback() {
         playbackTimeout?.invalidate()
-        guard let duration = remaining.first else { return }
+        guard let duration = remaining.first?.duration else { return }
         playbackTimeout = Timer.scheduledTimer(withTimeInterval: duration + 5, repeats: false) { [weak self] _ in
             self?.fail("Playback stalled. Check your Mac’s audio output and retry.", restart: false)
         }
@@ -285,6 +351,9 @@ final class Kokoro {
         active = nil
         if let old, pending == nil, !exhausted { worker?.send(["op": "stop", "id": old]) }
         playbackTimeout?.invalidate()
+        wordTimer?.invalidate()
+        wordTimer = nil
+        highlight = nil
         if player.engine != nil { player.stop() }
         if engine.isRunning { engine.stop() }
         remaining.removeAll()
@@ -304,8 +373,9 @@ final class Kokoro {
         worker?.close()
         worker = nil
         ready = false
+        mandarinReady = false
         waitingFor = nil
     }
 
-    deinit { worker?.close() }
+    deinit { wordTimer?.invalidate(); worker?.close() }
 }

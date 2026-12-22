@@ -19,8 +19,9 @@ fi
 
 if [[ ${1:-} == --test-bridge ]]; then
     cp BridgeTests.swift "$build/main.swift"
-    swiftc "${flags[@]}" Kokoro.swift "$build/main.swift" -o "$build/bridge-tests"
-    "$build/bridge-tests" "$(command -v python3)"
+    swiftc "${flags[@]}" Speech.swift Kokoro.swift MandarinSetup.swift "$build/main.swift" -o "$build/bridge-tests"
+    # /usr/bin/python3 is an xcrun shim and cannot be linked as .venv/bin/python.
+    "$build/bridge-tests" "$(python3 -I -B -c 'import sys; print(sys.executable)')"
     exit
 fi
 
@@ -64,8 +65,8 @@ fi
 
 app="$build/DiveSpeak.app"
 mkdir -p "$app/Contents/"{MacOS,Resources}
-swiftc "${flags[@]}" -O DiveSpeak.swift PanelWindow.swift ReplyEditor.swift AutoRead.swift ReplyOCR.swift ReplyDetector.swift Speech.swift Kokoro.swift -o "$app/Contents/MacOS/DiveSpeak"
-cp kokoro_worker.py "$app/Contents/Resources/"
+swiftc "${flags[@]}" -O DiveSpeak.swift PanelWindow.swift ReplyEditor.swift PlaybackLine.swift AutoRead.swift ReplyOCR.swift ReplyDetector.swift Speech.swift Kokoro.swift MandarinSetup.swift -o "$app/Contents/MacOS/DiveSpeak"
+cp kokoro_worker.py mandarin_setup.py "$app/Contents/Resources/"
 swiftc "${flags[@]}" Icon.swift -o "$build/Icon"
 "$build/Icon" "$app/Contents/Resources/DiveSpeak.icns"
 cp Info.plist "$app/Contents/"

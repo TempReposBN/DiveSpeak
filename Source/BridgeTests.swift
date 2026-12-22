@@ -8,13 +8,19 @@ try #"""
 import base64, json, sys, time
 def send(**reply):
     print(json.dumps(reply), flush=True)
-send(event="ready")
+send(event="ready", mandarin=True)
 for line in sys.stdin:
     cmd = json.loads(line)
     if cmd["op"] == "stop":
         continue
     if cmd["op"] == "speak":
         name, count = cmd["text"], 0
+        if name in ("你好，今天好吗？", "Back to English.", "停止。"):
+            expected = "af_heart" if name == "Back to English." else "zf_xiaoxiao"
+            assert cmd["voice"] == expected and cmd["speed"] == 1.3
+    if name == "第二句。" and count == 1:
+        send(event="error", id=cmd["id"], message="After first chunk")
+        continue
     if name == "quit":
         sys.exit(1)
     if name == "reject":
@@ -32,7 +38,13 @@ for line in sys.stdin:
     else:
         count += 1
         samples = 27000 if name == "large" else 6000
-        send(event="audio", id=cmd["id"], pcm=base64.b64encode(bytes(2*samples)).decode(), progress=count/3)
+        # Each silent test buffer contains one highlighted word. Bad offsets
+        # outside the reply must be ignored without losing playback.
+        start = [0, 3, 5][count-1]
+        words = [dict(start=-1, end=300, time=0, until=1),
+                 dict(start=start, end=start+2, time=0.01, until=0.21)]
+        send(event="audio", id=cmd["id"], pcm=base64.b64encode(bytes(2*samples)).decode(),
+             progress=count/3, words=words)
 """#.write(to: fixture, atomically: true, encoding: .utf8)
 
 func until(_ message: String, seconds: Double = 5, _ check: () -> Bool) {
@@ -89,3 +101,56 @@ for fault in ["malformed", "quit"] {
 voice.shutdown()
 precondition(voice.pid == nil && !voice.ready && failures.count == 3 && completions == 4)
 print("Live pipe, PCM, backpressure, playback, interruption, rejection, crash and restart passed")
+
+let speech = Speech(kokoro: voice)
+let zh = "你好，今天好吗？"
+let pair = Kokoro.voiceID
+var observed = [NSRange]()
+let observation = speech.$highlightedWord.compactMap { $0 }.sink { observed.append($0) }
+precondition(speech.speak(zh, voiceID: pair, speed: 1.3))
+precondition(speech.spokenText == zh && speech.highlightedWord == nil)
+until("Chinese cold start") { !speech.speaking }
+precondition(observed == [0, 3, 5].map { NSRange(location: $0, length: 2) }, "Unexpected highlights \(observed)")
+precondition(speech.spokenText.isEmpty && speech.highlightedWord == nil)
+let warmPID = voice.pid
+precondition(warmPID != nil && speech.mandarinReady && voice.played == 3)
+precondition(speech.details.contains("zf_xiaoxiao") && speech.problem == nil)
+precondition(speech.speak("停止。", voiceID: pair, speed: 1.3))
+until("Stop in Chinese") { speech.status == "Speaking" && speech.highlightedWord != nil }
+speech.stop()
+precondition(!speech.speaking && speech.status == "Ready")
+precondition(speech.highlightedWord == nil && speech.spokenText.isEmpty)
+precondition(speech.speak(" Back to \n English. ", voiceID: pair, speed: 1.3))
+precondition(speech.spokenText == "Back to English.")
+until("Return to English") { !speech.speaking }
+precondition(voice.pid == warmPID && voice.played == 3 && speech.details.contains("af_heart"))
+precondition(speech.speak("第二句。", voiceID: pair))
+until("No second voice after a partially played reply") { !speech.speaking }
+precondition(speech.problem == "After first chunk")
+precondition(speech.speak(zh, voiceID: pair, speed: 1.3))
+speech.selectVoice("")
+precondition(!speech.speaking && speech.problem == nil && speech.highlightedWord == nil)
+speech.selectVoice(pair)
+precondition(voice.pid == warmPID && speech.mandarinReady)
+speech.shutdown()
+print("Simulated Xiaoxiao, Heart, 1.3×, warm reuse, switching, Stop and no late replay passed")
+print("Playback-clock highlights, normalization, invalid ranges and clearing passed")
+
+// The installer is never invoked. Exercise selection validation and a stub setup process.
+let base = fixture.deletingLastPathComponent()
+let folder = base.appendingPathComponent(".venv", isDirectory: true)
+let interpreter = folder.appendingPathComponent("bin/python")
+let setup = MandarinSetup(python: interpreter, resources: base)
+precondition(!setup.run(in: base).success && !setup.accepts(base.appendingPathComponent("different/.venv")))
+precondition(setup.accepts(folder))
+try FileManager.default.createDirectory(at: interpreter.deletingLastPathComponent(), withIntermediateDirectories: true)
+try FileManager.default.createSymbolicLink(at: interpreter, withDestinationURL: python)
+let step = base.appendingPathComponent("mandarin_setup.py")
+try "import sys; sys.exit(1)".write(to: step, atomically: true, encoding: .utf8)
+let denied = setup.run(in: folder)
+precondition(!denied.success && denied.message.contains("access"))
+try "import sys; assert sys.argv[1].endswith('/.venv'); print('imports')".write(to: step, atomically: true, encoding: .utf8)
+try "import sys; print(sys.argv[1])".write(to: base.appendingPathComponent("kokoro_worker.py"), atomically: true, encoding: .utf8)
+let verified = setup.run(in: folder)
+precondition(verified.success && verified.message == "imports\n\n--prepare-zh\n\n--check-zh", verified.message)
+print("Scoped folder, denied Python startup and simulated setup stages passed")

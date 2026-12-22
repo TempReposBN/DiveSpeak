@@ -11,6 +11,12 @@ guard let fallback = Speech.english ?? Speech.voices.first else {
 }
 
 let greeting = "你好，今天好吗？"
+precondition(Speech.kokoroVoice(for: greeting, voiceID: Kokoro.voiceID) == .xiaoxiao)
+precondition(Speech.kokoroVoice(for: "Hi, 今天好吗？", voiceID: Kokoro.voiceID) == .xiaoxiao)
+precondition(Speech.kokoroVoice(for: "Hi!", voiceID: Kokoro.voiceID) == .heart)
+precondition(Speech.kokoroVoice(for: greeting, voiceID: "") == nil)
+precondition(Speech.kokoroVoice(for: greeting, voiceID: fallback.identifier) == nil)
+precondition(!Speech.needsMandarin("오늘도 好"))
 precondition(Speech.needsMandarin(greeting) && Speech.needsMandarin("請試試 DiveSpeak。"))
 precondition(!Speech.needsMandarin("Heart stays in English.") && !Speech.needsMandarin("今日は。"))
 if let local = Speech.mandarin {

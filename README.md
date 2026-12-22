@@ -1,37 +1,53 @@
 # DiveSpeak
 
-DiveSpeak is a floating text-to-speech panel for macOS. Type or paste a reply
-to hear it with an installed Mac voice. For English, you can also use Kokoro
-Heart, which stays loaded between replies and plays each chunk as the CPU
-generates the next one.
+DiveSpeak is a floating text-to-speech bar for macOS. Paste a paragraph, press **Return**, and follow the highlighted word as you listen. You can type the next reply while the current one plays.
+
+<p>
+  <img src="docs/images/playing.png" width="384" alt="DiveSpeak reading See you at six, with six highlighted and the Stop button active">
+  <img src="docs/images/mandarin.png" width="384" alt="Mandarin playback in dark mode with 今天 highlighted">
+</p>
+
+DiveSpeak works with the voices already on your Mac. For local English and Mandarin speech, you can add [Kokoro](#local-kokoro-voices). Heart and Xiaoxiao share one CPU model that stays in memory between replies. Playback starts as soon as the first chunk is ready.
+
+[Build and run](#build-and-run) · [Controls](#controls) · [Kokoro setup](#local-kokoro-voices) · [Skydive](#using-divespeak-with-skydive) · [Troubleshooting](#troubleshooting) · [Tests](#tests)
 
 ## Build and run
 
-Use an Apple silicon Mac running macOS 14 or later, with Xcode or
-[Apple’s Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools)
-and the macOS 15.2 SDK or newer. Run all commands from the repository root.
+Use an Apple silicon Mac running macOS 14 or later. You need Xcode or [Apple’s Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools) with the macOS 15.2 SDK or newer. System voices work without Python, a model download or a Skydive account.
 
 ```sh
+git clone https://github.com/TempReposBN/DiveSpeak.git
+cd DiveSpeak
 bash Source/build.sh
 open build/DiveSpeak.app
 ```
 
-The script builds and verifies an ad hoc signed app for local use. Rebuilding
-replaces the copy in `build/`. System voices work without Python or Skydive.
+The script creates and verifies an ad hoc signed app in `build/`. Rebuilding replaces that copy. Quit the running app before opening a new build. Run the remaining commands from the repository root.
 
-## Speak a reply
+Type **See you at six.** and press **Return**. The Play button changes to Stop while DiveSpeak reads the sentence.
 
-- Type into **Spoken reply** and press **Return** or click the play icon. Click **Stop** or press **Esc** to interrupt playback.
-- Click the chevron or press **⌘E** to expand the panel. **Shift-Return** inserts a new line. **Pin** keeps the panel on top.
-- Choose **Auto** for language detection or select a specific voice. Pick a speed from 0.7× to 1.4× and click **Test voice**. DiveSpeak remembers both settings. Changing voices stops playback.
-- To ask Skydive to type replies into the panel, open **Instructions**, copy the suggested text and paste it into [Skydive’s custom instructions](https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows). Leave the field empty before asking for a spoken reply.
+<img src="docs/images/compact.png" width="384" alt="The compact bar with a sentence ready to play">
 
-## Set up Kokoro Heart
+## Controls
 
-This optional setup downloads packages and model files. For a fresh environment,
-use [Python 3.12](https://formulae.brew.sh/formula/python@3.12) and
-[eSpeak NG](https://formulae.brew.sh/formula/espeak-ng). The first command
-installs both with Homebrew. Skip it if you already have them.
+| To | Use |
+| --- | --- |
+| Play or replace the current reply | **Return** |
+| Interrupt playback | **Esc** or **Stop** |
+| Open voice settings and the multiline editor | Click the speaker and chevron or press **⌘E** |
+| Add a line in the expanded editor | **Shift-Return** |
+| Move the bar | Drag the speaker, empty field or playback text |
+| Keep the panel above other windows | **Pin** |
+
+<img src="docs/images/expanded.png" width="440" alt="Expanded DiveSpeak panel showing a bilingual draft, Heart and Xiaoxiao, speed at 1.3×, Test voice, Pin, Instructions and Auto-read">
+
+Choose **Auto** for language detection or pick an installed Mac voice. DiveSpeak remembers the voice and speed (0.7× to 1.4×). Changing voices stops playback. Hover over the speaker or expanded status for the current voice and playback details.
+
+## Local Kokoro voices
+
+### English with Heart
+
+For a fresh setup, use Python 3.12 and eSpeak NG. If you already have both, skip the Homebrew command. The following commands create an isolated environment in Application Support, install [the Python dependencies](requirements-kokoro.txt) and download the English spaCy data.
 
 ```sh
 brew install python@3.12 espeak-ng
@@ -42,98 +58,109 @@ py="$venv/bin/python"
 "$py" -m spacy download en_core_web_sm
 ```
 
-To reuse an existing environment with the [required packages](requirements-kokoro.txt)
-and [English spaCy pipeline](https://spacy.io/models/en#en_core_web_sm), skip the
-fresh setup. Quit DiveSpeak and replace the example path with the absolute path
-to your trusted interpreter.
+<details>
+<summary>Use an existing Kokoro environment instead</summary>
+
+Quit DiveSpeak. Use a trusted environment with the required packages and `en_core_web_sm`. Replace the example path below.
 
 ```sh
-py="/absolute/path/to/.venv/bin/python"
+venv="/absolute/path/to/.venv"
+py="$venv/bin/python"
 defaults write local.divespeak.mac KokoroPython -string "$py"
 ```
 
-This preference overrides the default `~/Library/Application Support/DiveSpeak/.venv/bin/python`.
-To restore the default, quit DiveSpeak and run
-`defaults delete local.divespeak.mac KokoroPython`. An environment in Documents
-may trigger a macOS folder access prompt.
+To return to the default interpreter, quit DiveSpeak and run `defaults delete local.divespeak.mac KokoroPython`.
 
-**For either setup**, run these commands in the same Terminal session.
+</details>
+
+For either setup, continue in the same Terminal session.
 
 ```sh
 "$py" -I -B Source/kokoro_worker.py --prepare
 "$py" -I -B Source/kokoro_worker.py --check
 ```
 
-`--prepare` downloads the [pinned Kokoro model](https://huggingface.co/hexgrad/Kokoro-82M/tree/f3ff3571791e39611d31c381e3a41a3af07b4987),
-configuration and Heart voice into `~/.cache/huggingface/hub` and checks their
-SHA-256 hashes. `--check` generates a short sample offline without playing it.
+The first command downloads the [pinned model, configuration and Heart voice](https://huggingface.co/hexgrad/Kokoro-82M/tree/f3ff3571791e39611d31c381e3a41a3af07b4987) to `~/.cache/huggingface/hub` and verifies their SHA-256 hashes. The second generates a short sample offline without playing or saving it.
 
-Reopen DiveSpeak, choose **Kokoro · Heart (US)**, wait for **Ready** and click
-**Test voice**. For Chinese text, DiveSpeak reads the entire reply using an
-installed Mandarin system voice. If loading fails, expand the panel for details,
-rerun `--check` or switch to a Mac voice.
+Open DiveSpeak, choose **Kokoro · Heart (US)** and wait for **Ready**. Click **Test voice** to hear Heart.
 
-## Auto-read Skydive (experimental)
+### Mandarin with Xiaoxiao
 
-Auto-read starts off. It needs macOS 15.2 or later, a working Heart setup and
-a Skydive reply window that appears in the [macOS window picker](https://developer.apple.com/documentation/screencapturekit/sccontentsharingpicker).
-The Skydive overlay tested here exposed no reply text to Accessibility.
+Start with a working Heart setup. The Mandarin installer requires pip and setuptools in the isolated environment to build jieba. If you created a fresh environment without setuptools, run `"$py" -m pip install setuptools` in the same Terminal session.
 
-1. Use headphones or mute Skydive’s microphone. Disable any custom instruction
-   that also types spoken replies into DiveSpeak to avoid duplicate playback.
-2. Leave a harmless reply visible. Select **Kokoro · Heart (US)**, wait for
-   **Ready**, expand the panel and click **Auto-read Skydive…**.
-3. Choose only the Skydive reply overlay in the system picker. DiveSpeak
-   checks [window ownership](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/includedwindows)
-   before capture. If the overlay is missing, cancel and use manual playback.
-   No desktop selection, persistent Screen Recording or Accessibility grant is needed.
-4. Wait for **Auto-read on**. The first readable bubble or transparent frame
-   sets a silent baseline. Ask for a new short reply and leave it visible for
-   several seconds. Click **Stop**, change the selected voice or close the panel
-   to end the session and clear pending replies.
+1. In DiveSpeak, choose **Speech → Set Up Mandarin…**.
+2. Select the configured **.venv** directory. The picker shows hidden folders. For the default location, press **⇧⌘G** and enter `~/Library/Application Support/DiveSpeak/.venv`.
+3. Choose **Install & Test**. DiveSpeak installs missing [Mandarin packages](Source/mandarin_setup.py) from PyPI, checks imports and verifies the [Xiaoxiao voice](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/voices/zf_xiaoxiao.pt). It tests both voices offline.
+4. Select **Kokoro · Heart + Xiaoxiao** and try `你好，今天好吗？` followed by `See you at six.`.
 
-DiveSpeak takes at most one still image per second from the chosen window,
-with no cursor, child windows or audio. Apple Vision reads one isolated block of
-English or Chinese text locally. Images are discarded after recognition. No video
-is saved. DiveSpeak keeps up to two waiting replies and eight recent normalized
-replies in memory. Manual playback takes priority.
+The worker uses Xiaoxiao for Mandarin and Heart for embedded English words. Both use the selected speed. If Xiaoxiao is unavailable before playback starts, an installed Mandarin system voice can read the reply. A failure after speech starts stops the reply to avoid repeating it.
 
-Allow about two to four seconds after the text settles, plus speech generation.
-The first Vision request may take longer. Brief, scrolling, very similar or
-multi-block replies may be missed. A long pause can cause a partial reading.
-The filters can skip dates or codes and cannot guarantee that private text
-will be suppressed. Use this only where the visible text is safe to read aloud.
+<details>
+<summary>Mandarin setup from Terminal</summary>
 
-DiveSpeak does not listen to or mute the microphone. Skydive may hear your
-speakers. Auto-read stops before a fourth playback within 30 seconds to limit
-feedback. Restart it manually after checking your audio setup.
-
-## Checks
-
-These checks use Python 3 and a Mac audio output device. They exercise voice
-selection, chunking, interruption and worker recovery with a simulated worker.
+Use the same shell variables as above, with a trusted, isolated `.venv/bin/python` that Terminal can access.
 
 ```sh
+"$py" -I -B Source/mandarin_setup.py "$venv"
+"$py" -I -B Source/kokoro_worker.py --prepare-zh
+"$py" -I -B Source/kokoro_worker.py --check-zh
+```
+
+The installer verifies the package files before installing them. Xiaoxiao is stored in `~/Library/Application Support/DiveSpeak/voices/zf_xiaoxiao.pt`. Restart DiveSpeak after command-line setup.
+
+</details>
+
+## Using DiveSpeak with Skydive
+
+DiveSpeak is an independent project. [Skydive has its own system requirements](https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows), including macOS 26 or later on Mac.
+
+For occasional spoken replies, open **Instructions** in the expanded panel. Copy the [suggested instructions](Skydive%20instructions.txt) to Skydive’s custom instructions, leave the **Spoken reply** field empty and ask for a spoken reply.
+
+### Auto-read (experimental)
+
+Auto-read is off by default. It uses Apple Vision to recognize new English or Chinese replies in one Skydive window. Use headphones or mute Skydive’s microphone to avoid feedback. Disable any instruction that also types replies into DiveSpeak.
+
+1. Choose Kokoro and wait for **Ready**. Leave a harmless reply visible in Skydive.
+2. Click **Auto-read Skydive…** and select only the reply overlay in the macOS window picker. If the overlay is missing, cancel and use manual playback.
+3. Wait for **Auto-read on**. The first visible reply establishes a silent baseline. Ask for another short reply and leave it visible for several seconds.
+4. Click **Stop**, switch voices or close the panel to end the session and clear the queue.
+
+DiveSpeak checks the selected window at most once a second. It waits for stable text and filters likely duplicates. Allow about two to four seconds after a reply settles, plus synthesis time. Brief or nearly identical answers can be missed. A long pause can cause a partial reading. Manual input takes priority. Auto-read pauses before a fourth playback within 30 seconds to limit feedback.
+
+## Privacy
+
+Speech runs locally. DiveSpeak saves settings and keeps reply text and playback audio in memory. Initial Kokoro setup needs internet access.
+
+Auto-read checks the selected window’s owner and discards each image after recognition. It saves no video and captures no microphone audio. It keeps up to two waiting replies and eight recent normalized replies in memory. The filters can miss sensitive text, so only select a window whose contents are safe to read aloud.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Kokoro stays on Loading or shows an error | Expand the panel for details. Run the offline `--check` command with the configured interpreter. Switch to a Mac voice to keep reading. |
+| The environment is inside Documents | Use the folder picker described below. Terminal and DiveSpeak can have different access. |
+| Chinese uses a Mac voice | Check that **Heart + Xiaoxiao** appears in the voice menu. Run `--check-zh` to test both languages. |
+| A highlight is slightly early or late | Mac voices report word ranges directly. Kokoro estimates timing when model tokens do not match the written words, such as numbers spoken in full. |
+
+To [select just the environment folder](https://developer.apple.com/forums/thread/125182) before Python starts, quit DiveSpeak and run the following command. Choose the configured `.venv` and select **Playback Only** to retry a working installation. A rebuilt app may need a fresh selection.
+
+```sh
+open build/DiveSpeak.app --args --setup-mandarin
+```
+
+## Tests
+
+These tests need Python 3 and a Mac audio output device. They use simulated workers, silent audio buffers and generated images. They do not download models, install packages or open a screen capture session.
+
+```sh
+python3 -B -m unittest discover -s Source -p 'test_*.py'
 bash Source/build.sh --test
-python3 -B Source/test_worker.py
 bash Source/build.sh --test-bridge
 bash Source/build.sh --test-reader
 ```
 
-The reader tests use generated in-memory images and simulated events. They
-do not open the picker or capture your screen. For a Mandarin check with Heart
-selected, play `你好，今天好吗？`, then an English sentence. An installed
-mainland Chinese or Taiwan Mandarin voice handles the greeting at the selected
-speed. Mixed Han and English replies use that system voice for the whole reply.
+For a live check, play a long reply, stop it midway and start another. Switch between English and Mandarin and hover over the speaker to confirm that the voice ID changes while the Kokoro worker stays the same.
 
-For a playback check, start a long reply, stop it midway, switch voices and
-play a new reply. Listen for any remaining audio from the first reply.
+## License
 
-## Privacy and licensing
-
-DiveSpeak synthesizes speech locally. It saves preferences and keeps reply text
-and playback audio in memory. Skydive has its own permissions and data practices.
-
-DiveSpeak’s source uses the [MIT license](LICENSE). Review the
-[third-party terms](THIRD_PARTY.md) before packaging dependencies or sharing
-recordings of macOS voices.
+DiveSpeak’s source is available under the [MIT license](LICENSE). Dependencies, voice files and model weights have [separate terms](THIRD_PARTY.md). The repository includes source, tests, documentation and app screenshots. It contains no model weights, speech recordings or Python environment.

@@ -40,6 +40,10 @@ __pycache__/
 *.mov
 *.mp4
 *.png
+!docs/images/compact.png
+!docs/images/playing.png
+!docs/images/mandarin.png
+!docs/images/expanded.png
 *.jpg
 *.pt
 *.pth
