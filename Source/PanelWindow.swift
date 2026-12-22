@@ -26,6 +26,11 @@ final class DiveSpeak: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Use the bundled artwork even if Launch Services still has an older icon cached.
+        if let icon = Bundle.main.url(forResource: "DiveSpeak", withExtension: "icns"),
+           let image = NSImage(contentsOf: icon) {
+            NSApp.applicationIconImage = image
+        }
         let frame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1024, height: 768)
         let size = PanelLayout.compact
         let rect = NSRect(x: frame.maxX - size.width - 32, y: frame.minY + 40,
@@ -142,9 +147,9 @@ final class DiveSpeak: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 }
 
 final class PanelLayout: ObservableObject {
-    static let bar = NSSize(width: 316, height: 56)
+    static let bar = NSSize(width: 308, height: 44)
     // Leave space for a soft, custom shadow on all four sides of the bar.
-    static let compact = NSSize(width: bar.width + 24, height: bar.height + 24)
+    static let compact = NSSize(width: bar.width + 16, height: bar.height + 16)
     static let full = NSSize(width: 480, height: 458)
     @Published private(set) var expanded = false
     @Published var pinned = UserDefaults.standard.object(forKey: "keepVisible") as? Bool ?? true {

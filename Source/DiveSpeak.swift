@@ -7,6 +7,8 @@ struct SpeakerPanel: View {
     @ObservedObject var panel: PanelLayout
     @ObservedObject var reader: AutoRead
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.displayScale) private var displayScale
     @AppStorage("voice") private var voiceID = ""
     @AppStorage("speed") private var speed = 1.0
     @State private var reply = ""
@@ -38,9 +40,12 @@ struct SpeakerPanel: View {
         if speech.status == "Speaking" { return accent }
         return .orange
     }
+    private var statusLabel: String {
+        reader.enabled && !speech.speaking && speech.problem == nil ? reader.state : speech.status
+    }
     private var statusHelp: String {
         if let problem = speech.problem { return problem }
-        return speech.details.isEmpty ? speech.status : "\(speech.status) · \(speech.details)"
+        return speech.details.isEmpty ? statusLabel : "\(statusLabel) · \(speech.details)"
     }
 
     private var canStop: Bool { speech.speaking || (reader.enabled && empty) }
@@ -77,22 +82,20 @@ struct SpeakerPanel: View {
 
     private var statusDot: some View {
         Circle().fill(statusColor)
-            .frame(width: panel.expanded ? 9 : 7, height: panel.expanded ? 9 : 7)
+            .frame(width: panel.expanded ? 9 : 6, height: panel.expanded ? 9 : 6)
             .overlay(Circle().strokeBorder(.black.opacity(0.06), lineWidth: 0.8))
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(speech.status))
+            .accessibilityLabel(Text(statusLabel))
             .accessibilityAddTraits(.isStaticText)
             .help(statusHelp)
     }
 
-    private var compactIcon: Color { dark ? Color(rgb: 0xD5D6DA) : Color(rgb: 0x565960) }
-
     private var disclosure: some View {
         Button { panel.toggle() } label: {
             Image(systemName: panel.expanded ? "chevron.up" : "chevron.down")
-                .font(.system(size: panel.expanded ? 13 : 16, weight: panel.expanded ? .semibold : .medium))
-                .foregroundStyle(panel.expanded ? quiet : compactIcon.opacity(0.8))
-                .frame(width: panel.expanded ? 30 : 44, height: panel.expanded ? 30 : 44)
+                .font(.system(size: panel.expanded ? 13 : 12, weight: .semibold))
+                .foregroundStyle(panel.expanded ? quiet : Color(nsColor: .secondaryLabelColor))
+                .frame(width: panel.expanded ? 30 : 36, height: panel.expanded ? 30 : 38)
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
@@ -104,53 +107,67 @@ struct SpeakerPanel: View {
         Button {
             if canStop { stop() } else { submit() }
         } label: {
-            Image(systemName: canStop ? "stop" : "play")
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(canStop || !empty ? ink : compactIcon)
-                .opacity(canStop || !empty ? 0.88 : 0.76)
-                .frame(width: 44, height: 44)
+            Image(systemName: canStop ? "stop.fill" : "play.fill")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Color(nsColor: .labelColor))
+                .opacity(canStop || !empty ? 0.84 : (contrast == .increased ? 0.65 : 0.39))
+                .frame(width: 38, height: 38)
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
         .disabled(!canStop && empty)
         .accessibilityLabel(canStop ? "Stop" : "Start")
-        .help(canStop ? "Stop speech and Auto-read (Esc)" : "Start speaking (Return)")
+        .help(canStop ? (reader.enabled ? "Stop speech and Auto-read (Esc)" : "Stop (Esc)") : "Start speaking (Return)")
     }
 
     private var compact: some View {
-        let bar = RoundedRectangle(cornerRadius: 19, style: .continuous)
+        let bar = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        let edge = Color(nsColor: .labelColor).opacity(contrast == .increased ? 0.46 : 0.17)
         return HStack(spacing: 0) {
             disclosure
-            HStack(spacing: 4) {
-                TextField("", text: $reply, prompt: Text(reader.enabled ? reader.state : "Type text…").foregroundColor(
-                    dark ? Color(rgb: 0xAFB0B5) : Color(rgb: 0x73757C)))
-                    .font(.system(size: 16)).foregroundStyle(ink).tint(accent)
+            HStack(spacing: 2) {
+                TextField("", text: $reply)
                     .textFieldStyle(.plain)
+                    .font(.system(size: 14))
+                    .foregroundStyle(Color(nsColor: .labelColor))
+                    .tint(Color(nsColor: .controlAccentColor))
                     .accessibilityLabel("Spoken reply")
                     .focused($editing)
                     .onSubmit(submit)
-                    .padding(.leading, 10)
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    // Keep the prompt anchored when a long reply scrolls the field editor.
+                    .overlay(alignment: .leading) {
+                        if reply.isEmpty {
+                            Text(reader.enabled ? reader.state : "Text to speak")
+                                .font(.system(size: 14))
+                                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                                .padding(.leading, 2)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .padding(.leading, 9)
+                    .frame(maxWidth: .infinity, minHeight: 32)
                     .contentShape(Rectangle())
                     .onTapGesture { editing = true }
                 if reader.enabled && !empty && !speech.speaking {
                     Button(action: stop) {
-                        Image(systemName: "text.viewfinder").font(.system(size: 15, weight: .medium))
+                        Image(systemName: "text.viewfinder").font(.system(size: 14, weight: .medium))
                             .frame(width: 28, height: 38).contentShape(Rectangle())
-                    }.buttonStyle(PressStyle()).foregroundStyle(accent)
+                    }.buttonStyle(PressStyle()).foregroundStyle(Color(nsColor: .controlAccentColor))
                     .accessibilityLabel("Turn off Auto-read").help("Turn off Auto-read")
                 }
                 compactAction
             }
-            .overlay(alignment: .topLeading) { statusDot }
+            .overlay(alignment: .topLeading) {
+                statusDot.padding(.top, 3)
+            }
         }
-        .padding(.horizontal, 5)
+        .padding(.horizontal, 2)
         .frame(width: PanelLayout.bar.width, height: PanelLayout.bar.height)
         .background {
-            bar.fill(dark ? Color(rgb: 0x292A2D) : Color(rgb: 0xFAFAFB))
-                .overlay(bar.strokeBorder((dark ? Color.white : .black).opacity(0.10), lineWidth: 0.75))
-                .shadow(color: .black.opacity(dark ? 0.22 : 0.10), radius: 5, y: 2)
-                .shadow(color: .black.opacity(0.05), radius: 1, y: 1)
+            bar.fill(Color(nsColor: .windowBackgroundColor))
+                .overlay(bar.strokeBorder(edge, lineWidth: 1 / displayScale))
+                .shadow(color: .black.opacity(dark ? 0.22 : 0.1), radius: 3, y: 1)
         }
         .frame(width: PanelLayout.compact.width, height: PanelLayout.compact.height)
         .onAppear { DispatchQueue.main.async { editing = true } }
@@ -159,14 +176,14 @@ struct SpeakerPanel: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            BubbleMark()
-                .stroke(accent, style: StrokeStyle(lineWidth: 2.15, lineCap: .round, lineJoin: .round))
-                .frame(width: 30, height: 30).accessibilityHidden(true)
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable().interpolation(.high)
+                .frame(width: 36, height: 36).accessibilityHidden(true)
             Text("DiveSpeak").font(.system(size: 19, weight: .semibold)).tracking(-0.45)
             Spacer()
             HStack(spacing: 6) {
                 statusDot.accessibilityHidden(true)
-                Text(reader.enabled && !speech.speaking ? reader.state : speech.status).font(.system(size: 13, weight: .medium))
+                Text(statusLabel).font(.system(size: 13, weight: .medium))
                     .foregroundStyle(speech.status == "Ready" && !dark ? Color(rgb: 0x137449) : statusColor)
                     .help(statusHelp)
             }.accessibilityElement(children: .contain).help(statusHelp)
@@ -404,22 +421,5 @@ private struct PressStyle: ButtonStyle {
 private extension Color {
     init(rgb: UInt32) {
         self.init(red: Double(rgb >> 16) / 255, green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255)
-    }
-}
-
-private struct BubbleMark: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        p.move(to: CGPoint(x: 7, y: 23))
-        p.addCurve(to: CGPoint(x: 15, y: 2), control1: CGPoint(x: -4, y: 17), control2: CGPoint(x: 1, y: 2))
-        p.addCurve(to: CGPoint(x: 15, y: 25), control1: CGPoint(x: 33, y: 2), control2: CGPoint(x: 33, y: 25))
-        p.addLine(to: CGPoint(x: 13, y: 25))
-        p.addLine(to: CGPoint(x: 6, y: 29))
-        p.closeSubpath()
-        for (x, h) in [(9.0, 4.0), (13, 11), (17, 7.5), (21, 3)] {
-            p.move(to: CGPoint(x: x, y: 13.5 - h / 2))
-            p.addLine(to: CGPoint(x: x, y: 13.5 + h / 2))
-        }
-        return p
     }
 }

@@ -29,7 +29,7 @@ func drawIcon(_ pixels: Int) -> CGImage {
         canvas.saveGState()
         canvas.setShadow(offset: CGSize(width: 0, height: -drop * scale), blur: blur * scale, color: tint)
         canvas.addPath(path)
-        canvas.setFillColor(color(0x4538BC))
+        canvas.setFillColor(color(0x456C90))
         canvas.fillPath()
         canvas.restoreGState()
     }
@@ -46,42 +46,63 @@ func drawIcon(_ pixels: Int) -> CGImage {
     tile.addLine(to: CGPoint(x: 100, y: 382))
     tile.addCurve(to: CGPoint(x: 382, y: 100), control1: CGPoint(x: 100, y: 164), control2: CGPoint(x: 164, y: 100))
     tile.closeSubpath()
-    shadow(tile, color(0x121036, 0.28), drop: 13, blur: 28)
-    fill(tile, [color(0x9180FF), color(0x5150E5), color(0x14399D)],
-         from: CGPoint(x: 294, y: 924), to: CGPoint(x: 730, y: 100))
-    canvas.saveGState()
-    canvas.addPath(tile)
-    canvas.clip()
-    canvas.addPath(tile)
-    canvas.setStrokeColor(color(0xFFFFFF, 0.19))
-    canvas.setLineWidth(10)
-    canvas.strokePath()
-    canvas.restoreGState()
+    shadow(tile, color(0x101E3D, 0.24), drop: 10, blur: 21)
+    fill(tile, [color(0xF9FCFF), color(0xE8F2FB), color(0xD0DEED)],
+         from: CGPoint(x: 366, y: 924), to: CGPoint(x: 560, y: 100))
 
-    let bubble = CGMutablePath()
-    bubble.move(to: CGPoint(x: 512, y: 784))
-    bubble.addCurve(to: CGPoint(x: 808, y: 538), control1: CGPoint(x: 694, y: 784), control2: CGPoint(x: 808, y: 696))
-    bubble.addCurve(to: CGPoint(x: 512, y: 292), control1: CGPoint(x: 808, y: 380), control2: CGPoint(x: 694, y: 292))
-    bubble.addQuadCurve(to: CGPoint(x: 459, y: 295), control: CGPoint(x: 485, y: 292))
-    bubble.addLine(to: CGPoint(x: 333, y: 223))
-    bubble.addQuadCurve(to: CGPoint(x: 307, y: 246), control: CGPoint(x: 297, y: 205))
-    bubble.addLine(to: CGPoint(x: 333, y: 337))
-    bubble.addCurve(to: CGPoint(x: 216, y: 538), control1: CGPoint(x: 259, y: 378), control2: CGPoint(x: 216, y: 447))
-    bubble.addCurve(to: CGPoint(x: 512, y: 784), control1: CGPoint(x: 216, y: 696), control2: CGPoint(x: 330, y: 784))
-    bubble.closeSubpath()
-    shadow(bubble, color(0x101554, 0.4), drop: 16, blur: 30)
-    fill(bubble, [color(0xFFFEF9), color(0xF1F3FF)],
-         from: CGPoint(x: 512, y: 760), to: CGPoint(x: 512, y: 215))
+    func rim(_ path: CGPath, _ tint: CGColor, width: CGFloat) {
+        canvas.saveGState()
+        canvas.addPath(path)
+        canvas.clip()
+        canvas.addPath(path)
+        canvas.setStrokeColor(tint)
+        canvas.setLineWidth(width * 2)
+        canvas.setLineJoin(.round)
+        canvas.strokePath()
+        canvas.restoreGState()
+    }
+    rim(tile, color(0xFFFFFF, 0.8), width: 10)
 
+    // One continuous cloud silhouette. The high crown leaves room for the
+    // tallest part of the waveform, even when rendered as a Finder thumbnail.
+    let cloud = CGMutablePath()
+    cloud.move(to: CGPoint(x: 340, y: 694))
+    cloud.addCurve(to: CGPoint(x: 645, y: 722), control1: CGPoint(x: 391, y: 856), control2: CGPoint(x: 567, y: 859))
+    cloud.addCurve(to: CGPoint(x: 790, y: 546), control1: CGPoint(x: 745, y: 746), control2: CGPoint(x: 822, y: 646))
+    cloud.addCurve(to: CGPoint(x: 730, y: 304), control1: CGPoint(x: 918, y: 467), control2: CGPoint(x: 855, y: 296))
+    cloud.addCurve(to: CGPoint(x: 477, y: 243), control1: CGPoint(x: 685, y: 200), control2: CGPoint(x: 565, y: 178))
+    cloud.addCurve(to: CGPoint(x: 255, y: 346), control1: CGPoint(x: 379, y: 185), control2: CGPoint(x: 264, y: 244))
+    cloud.addCurve(to: CGPoint(x: 218, y: 570), control1: CGPoint(x: 151, y: 379), control2: CGPoint(x: 129, y: 509))
+    cloud.addCurve(to: CGPoint(x: 340, y: 694), control1: CGPoint(x: 208, y: 644), control2: CGPoint(x: 266, y: 705))
+    cloud.closeSubpath()
+    shadow(cloud, color(0x1258A5, 0.24), drop: 14, blur: 24)
+    fill(cloud, [color(0x99E7FB), color(0x5BCCF6), color(0x2567E7)],
+         from: CGPoint(x: 427, y: 800), to: CGPoint(x: 590, y: 185))
+
+    if pixels >= 64 {
+        // A soft, translucent edge around the blue glass.
+        for i in stride(from: 64, through: 8, by: -4) {
+            rim(cloud, color(0xEDFCFF, 0.035 + 0.16 * pow(1 - CGFloat(i) / 64, 2)), width: CGFloat(i))
+        }
+        rim(cloud, color(0xFFFFFF, 0.7), width: 12)
+        rim(cloud, color(0x3479BF, 0.7), width: 4)
+    } else {
+        rim(cloud, color(0x1767BE, 0.45), width: 11)
+    }
+
+    // Keep the channels separate at 16 pt.
     let wave = CGMutablePath()
-    let width: CGFloat = pixels <= 32 ? 62 : 54
-    for (index, height) in ([95, 196, 300, 162, 85] as [CGFloat]).enumerated() {
-        let center = 512 + CGFloat(index - 2) * 86
-        wave.addRoundedRect(in: CGRect(x: center - width / 2, y: 538 - height / 2, width: width, height: height),
+    let small = pixels <= 20
+    let heights: [CGFloat] = small ? [128, 308, 192] : [112, 224, 330, 186, 100]
+    let width: CGFloat = small ? 79 : 53
+    let spacing: CGFloat = small ? 132 : 88
+    for (index, height) in heights.enumerated() {
+        let x = 512 + CGFloat(index - heights.count / 2) * spacing
+        wave.addRoundedRect(in: CGRect(x: x - width / 2, y: 498 - height / 2, width: width, height: height),
                             cornerWidth: width / 2, cornerHeight: width / 2)
     }
-    fill(wave, [color(0x7056EB), color(0x273AB8)],
-         from: CGPoint(x: 433, y: 680), to: CGPoint(x: 591, y: 396))
+    fill(wave, [color(0x004366), color(0x05154E)],
+         from: CGPoint(x: 512, y: 666), to: CGPoint(x: 512, y: 330))
     return canvas.makeImage()!
 }
 
