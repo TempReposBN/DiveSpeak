@@ -69,6 +69,15 @@ precondition(Kokoro.audioBuffer(Data([0]), format: format) == nil)
 let buf = Kokoro.audioBuffer(Data([0, 128, 255, 127]), format: format)!
 precondition(buf.frameLength == 2 && buf.floatChannelData![0][0] == -1 && buf.floatChannelData![0][1] > 0.99)
 
+// Meter test only. Never schedule the non-silent buffer for playback.
+let meter = Kokoro.audioBuffer(Data(count: 2 * 9600), format: format)!
+let channel = meter.floatChannelData![0]
+for i in 2400..<4800 { channel[i] = i.isMultiple(of: 2) ? 0.0625 : -0.0625 }
+for i in 7200..<9600 { channel[i] = 1 }
+for t in [-0.1, 0, 0.10, 0.29, 0.40] { precondition(Kokoro.level(in: meter, at: t) == 0) }
+precondition(abs(Kokoro.level(in: meter, at: 0.19) - 0.5) < 0.001)
+precondition(Kokoro.level(in: meter, at: 0.39) == 1)
+
 // The persistent worker must deliver its short ready message without closing stdout.
 voice.prepare()
 until("Ready did not arrive on a live pipe", seconds: 2) { voice.ready }
@@ -105,6 +114,14 @@ print("Live pipe, PCM, backpressure, playback, interruption, rejection, crash an
 let speech = Speech(kokoro: voice)
 let zh = "你好，今天好吗？"
 let pair = Kokoro.voiceID
+precondition(speech.speak("Cancel before ready", voiceID: pair))
+speech.stop()
+precondition(!speech.speaking && speech.status == "Loading…" && voice.loading)
+let startingPID = voice.pid
+until("Worker should finish warming after Stop") { speech.status == "Ready" }
+precondition(!speech.speaking && voice.chunks == 0 && voice.ready && voice.pid == startingPID)
+speech.shutdown()
+print("Cold-start cancellation and continued warm-up passed")
 var observed = [NSRange]()
 let observation = speech.$highlightedWord.compactMap { $0 }.sink { observed.append($0) }
 precondition(speech.speak(zh, voiceID: pair, speed: 1.3))
@@ -117,8 +134,10 @@ precondition(warmPID != nil && speech.mandarinReady && voice.played == 3)
 precondition(speech.details.contains("zf_xiaoxiao") && speech.problem == nil)
 precondition(speech.speak("停止。", voiceID: pair, speed: 1.3))
 until("Stop in Chinese") { speech.status == "Speaking" && speech.highlightedWord != nil }
+precondition(speech.orbLevel(at: Date()) == 0, "Word callbacks must not animate silent Kokoro audio")
 speech.stop()
 precondition(!speech.speaking && speech.status == "Ready")
+precondition(speech.orbLevel(at: Date()) == 0 && voice.audioLevel == 0)
 precondition(speech.highlightedWord == nil && speech.spokenText.isEmpty)
 precondition(speech.speak(" Back to \n English. ", voiceID: pair, speed: 1.3))
 precondition(speech.spokenText == "Back to English.")
@@ -135,6 +154,7 @@ precondition(voice.pid == warmPID && speech.mandarinReady)
 speech.shutdown()
 print("Simulated Xiaoxiao, Heart, 1.3×, warm reuse, switching, Stop and no late replay passed")
 print("Playback-clock highlights, normalization, invalid ranges and clearing passed")
+print("Orb PCM timing, silence, level bounds and Stop passed")
 
 // The installer is never invoked. Exercise selection validation and a stub setup process.
 let base = fixture.deletingLastPathComponent()

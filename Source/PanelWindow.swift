@@ -5,6 +5,16 @@ import SwiftUI
 private final class VoiceWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    // The orb has no focused editor to receive SwiftUI's exit command.
+    // Handle plain Escape only in this window, leaving text composition alone.
+    var stopOrb: (() -> Bool)?
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 53,
+           event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+           stopOrb?() == true { return }
+        super.sendEvent(event)
+    }
 }
 
 @main
@@ -13,9 +23,9 @@ final class DiveSpeak: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let speech = Speech()
     private let panel = PanelLayout()
     private let reader = AutoRead()
-    private var window: NSWindow!
-    private var compactOrigin: NSPoint?
-    private var expandedOrigin: NSPoint?
+    private var window: VoiceWindow!
+    private var anchor: NSRect?
+    private var lastFrame: NSRect?
 
     static func main() {
         let app = NSApplication.shared
@@ -32,11 +42,16 @@ final class DiveSpeak: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             NSApp.applicationIconImage = image
         }
         let frame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1024, height: 768)
-        let size = PanelLayout.compact
-        let rect = NSRect(x: frame.maxX - size.width - 32, y: frame.minY + 40,
+        let size = PanelLayout.orb
+        let rect = NSRect(x: frame.maxX - size.width - 10, y: frame.minY + 18,
                           width: size.width, height: size.height)
         window = VoiceWindow(contentRect: rect, styleMask: [.borderless, .closable, .miniaturizable],
                              backing: .buffered, defer: false)
+        window.stopOrb = { [weak self] in
+            guard let self, self.panel.mode == .orb else { return false }
+            if self.speech.speaking || self.reader.enabled { self.stop() }
+            return true
+        }
         window.title = "DiveSpeak"
         window.setAccessibilityTitle("DiveSpeak")
         window.isReleasedWhenClosed = false
@@ -49,7 +64,7 @@ final class DiveSpeak: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         host.sizingOptions = []
         host.frame = NSRect(origin: .zero, size: size)
         window.contentView = host
-        panel.resize = { [weak self] in self?.resize(expanded: $0) }
+        panel.resize = { [weak self] in self?.resize(to: $0) }
         panel.changeLevel = { [weak self] in self?.window.level = $0 ? .floating : .normal }
         installMenu()
         NotificationCenter.default.addObserver(self, selector: #selector(willClose),
@@ -60,25 +75,16 @@ final class DiveSpeak: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
-    /// Anchor to the nearer edges, and restore the compact position unless
-    /// the expanded window was dragged. Keep both sizes inside the work area.
-    private func resize(expanded: Bool) {
+    /// A round trip through the editor and settings must not walk the orb
+    /// across the screen. Dragging any of the three views sets a new anchor.
+    private func resize(to mode: PanelLayout.Mode) {
         let original = window.frame
-        let bounds = window.screen?.visibleFrame ?? NSScreen.main!.visibleFrame
-        let size = expanded ? PanelLayout.full : PanelLayout.compact
-        var origin = original.origin
-        if expanded { compactOrigin = origin }
-        if !expanded, let compactOrigin, original.origin == expandedOrigin {
-            origin = compactOrigin
-        } else {
-            if original.midX > bounds.midX { origin.x = original.maxX - size.width }
-            if original.midY > bounds.midY { origin.y = original.maxY - size.height }
-        }
-        origin.x = max(bounds.minX, min(origin.x, bounds.maxX - size.width))
-        origin.y = max(bounds.minY, min(origin.y, bounds.maxY - size.height))
-        if expanded { expandedOrigin = origin }
-        window.setFrame(NSRect(origin: origin, size: size), display: true)
-        window.hasShadow = expanded
+        let bounds = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? original
+        if anchor == nil || original != lastFrame { anchor = original }
+        let target = PanelLayout.frame(for: mode, anchoredAt: anchor ?? original, in: bounds)
+        window.setFrame(target, display: true)
+        lastFrame = window.frame
+        window.hasShadow = mode == .settings
         window.invalidateShadow()
     }
 
@@ -149,6 +155,10 @@ final class DiveSpeak: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             notice.runModal()
         }
     }
+    @objc private func enterReply() {
+        showPanel()
+        panel.enterReply()
+    }
     @objc private func toggleView() { panel.toggle() }
     @objc private func closePanel() { window.close() }
     @objc private func minimize() { window.miniaturize(nil) }
@@ -157,7 +167,7 @@ final class DiveSpeak: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         switch item.action {
         case #selector(setupMandarin): return !speech.settingUp && !speech.speaking && !reader.enabled
         case #selector(togglePin): item.state = panel.pinned ? .on : .off
-        case #selector(toggleView): item.title = panel.expanded ? "Compact View" : "Expand Panel"
+        case #selector(toggleView): item.title = panel.expanded ? "Show Orb" : "Voice Settings"
         case #selector(autoRead): item.title = reader.enabled ? "Turn Off Auto-read" : "Auto-read Skydive…"
         case #selector(stop): return speech.speaking || reader.enabled
         default: break
@@ -190,33 +200,13 @@ final class DiveSpeak: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         commands.addItem(withTitle: "Stop Speaking", action: #selector(stop), keyEquivalent: ".").target = self
         commands.addItem(withTitle: "Auto-read Skydive…", action: #selector(autoRead), keyEquivalent: "").target = self
         commands.addItem(withTitle: "Set Up Mandarin…", action: #selector(setupMandarin), keyEquivalent: "").target = self
-        commands.addItem(withTitle: "Expand Panel", action: #selector(toggleView), keyEquivalent: "e").target = self
+        commands.addItem(withTitle: "Enter Reply…", action: #selector(enterReply), keyEquivalent: "l").target = self
+        commands.addItem(withTitle: "Voice Settings", action: #selector(toggleView), keyEquivalent: "e").target = self
         commands.addItem(withTitle: "Keep on Top", action: #selector(togglePin), keyEquivalent: "").target = self
         let windows = submenu("Window")
         windows.addItem(withTitle: "Show DiveSpeak", action: #selector(showPanel), keyEquivalent: "1").target = self
         windows.addItem(withTitle: "Minimize", action: #selector(minimize), keyEquivalent: "m").target = self
         windows.addItem(withTitle: "Close", action: #selector(closePanel), keyEquivalent: "w").target = self
         NSApp.mainMenu = main
-    }
-}
-
-final class PanelLayout: ObservableObject {
-    static let bar = NSSize(width: 368, height: 42)
-    // Leave space for a soft, custom shadow on all four sides of the bar.
-    static let compact = NSSize(width: bar.width + 16, height: bar.height + 16)
-    static let full = NSSize(width: 480, height: 458)
-    @Published private(set) var expanded = false
-    @Published var pinned = UserDefaults.standard.object(forKey: "keepVisible") as? Bool ?? true {
-        didSet {
-            UserDefaults.standard.set(pinned, forKey: "keepVisible")
-            changeLevel?(pinned)
-        }
-    }
-    var resize: ((Bool) -> Void)?
-    var changeLevel: ((Bool) -> Void)?
-
-    func toggle() {
-        expanded.toggle()
-        resize?(expanded)
     }
 }

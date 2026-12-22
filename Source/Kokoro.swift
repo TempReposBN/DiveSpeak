@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 import Foundation
 
@@ -123,6 +124,7 @@ final class Kokoro {
     private struct Chunk {
         let start, duration: Double
         let words: [WordCue]
+        let buffer: AVAudioPCMBuffer
     }
     private var remaining: [Chunk] = []
     private var wordTimer: Timer?
@@ -137,6 +139,7 @@ final class Kokoro {
     private(set) var firstDuration = 0.0
     private(set) var chunks = 0
     private(set) var played = 0
+    var loading: Bool { worker != nil && !ready }
     var pid: Int32? { worker?.process.processIdentifier }
 
     // An existing virtual environment can be selected locally without changing the source.
@@ -271,17 +274,41 @@ final class Kokoro {
         return Double(time.sampleTime) / time.sampleRate
     }
 
-    private func followAudio() {
+    private var audibleChunk: (Chunk, Double)? {
         // The next chunk can be ready well before it is audible. Track the
         // player's clock, including device latency, independently of inference.
+        guard !remaining.isEmpty else { return nil }
         let now = renderedSeconds - player.outputPresentationLatency
-        let chunk = remaining.last { $0.start <= now }
+        guard let chunk = remaining.last(where: { $0.start <= now }),
+              now < chunk.start + chunk.duration else { return nil }
+        return (chunk, now - chunk.start)
+    }
+
+    var audioLevel: Double {
+        guard let (chunk, elapsed) = audibleChunk else { return 0 }
+        return Self.level(in: chunk.buffer, at: elapsed)
+    }
+
+    // Only read the scheduled mono PCM when the orb requests a frame.
+    // A trailing 75 ms window smooths peaks without anticipating the next word.
+    static func level(in buffer: AVAudioPCMBuffer, at seconds: Double) -> Double {
+        let rate = buffer.format.sampleRate
+        let position = seconds * rate
+        guard position >= 1, position < Double(buffer.frameLength),
+              let channel = buffer.floatChannelData?[0] else { return 0 }
+        let end = Int(position)
+        let count = min(end, max(1, Int(rate * 0.075)))
+        var rms: Float = 0
+        vDSP_rmsqv(channel + (end - count), 1, &rms, vDSP_Length(count))
+        // Compress the speech range so softer syllables still move the orb.
+        return min(1, 2 * sqrt(Double(rms)))
+    }
+
+    private func followAudio() {
         var range: NSRange?
-        if let chunk {
-            let elapsed = now - chunk.start
-            if let word = chunk.words.first(where: { $0.time <= elapsed && elapsed < $0.until }) {
-                range = NSRange(location: word.start, length: word.end - word.start)
-            }
+        if let (chunk, elapsed) = audibleChunk,
+           let word = chunk.words.first(where: { $0.time <= elapsed && elapsed < $0.until }) {
+            range = NSRange(location: word.start, length: word.end - word.start)
         }
         if range != highlight {
             highlight = range
@@ -303,7 +330,7 @@ final class Kokoro {
         let start = max(renderedSeconds, remaining.last.map { $0.start + $0.duration } ?? 0)
         let valid = words.filter { 0 <= $0.start && $0.start < $0.end && $0.end <= textLength &&
             $0.time >= 0 && $0.time < $0.until && $0.time < duration }
-        remaining.append(Chunk(start: start, duration: duration, words: valid))
+        remaining.append(Chunk(start: start, duration: duration, words: valid, buffer: buffer))
         chunks += 1
         player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             DispatchQueue.main.async {

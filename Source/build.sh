@@ -27,7 +27,7 @@ fi
 
 if [[ ${1:-} == --test ]]; then
     cp Tests.swift "$build/main.swift"
-    swiftc "${flags[@]}" Speech.swift Kokoro.swift "$build/main.swift" -o "$build/speech-tests"
+    swiftc "${flags[@]}" Speech.swift Kokoro.swift PanelLayout.swift "$build/main.swift" -o "$build/speech-tests"
     shift
     "$build/speech-tests" "$@"
     exit
@@ -65,7 +65,7 @@ fi
 
 app="$build/DiveSpeak.app"
 mkdir -p "$app/Contents/"{MacOS,Resources}
-swiftc "${flags[@]}" -O DiveSpeak.swift PanelWindow.swift ReplyEditor.swift PlaybackLine.swift AutoRead.swift ReplyOCR.swift ReplyDetector.swift Speech.swift Kokoro.swift MandarinSetup.swift -o "$app/Contents/MacOS/DiveSpeak"
+swiftc "${flags[@]}" -O DiveSpeak.swift VoiceOrb.swift PanelLayout.swift PanelWindow.swift ReplyEditor.swift PlaybackLine.swift AutoRead.swift ReplyOCR.swift ReplyDetector.swift Speech.swift Kokoro.swift MandarinSetup.swift -o "$app/Contents/MacOS/DiveSpeak"
 cp kokoro_worker.py mandarin_setup.py "$app/Contents/Resources/"
 swiftc "${flags[@]}" Icon.swift -o "$build/Icon"
 "$build/Icon" "$app/Contents/Resources/DiveSpeak.icns"

@@ -6,10 +6,12 @@ import NaturalLanguage
 final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private var engine = AVSpeechSynthesizer()
     private var current: AVSpeechUtterance?
+    private var macWordStart: Date?
     private var startupTimer: Timer?
     @Published private(set) var speaking = false {
         didSet {
             if !speaking {
+                macWordStart = nil
                 highlightedWord = nil
                 spokenText = ""
             }
@@ -34,6 +36,15 @@ final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         self.kokoro = kokoro
         super.init()
         kokoro.onEvent = { [weak self] event in self?.update(event) }
+    }
+
+    func orbLevel(at date: Date) -> Double {
+        guard speaking else { return 0 }
+        if kokoroSelected { return kokoro.audioLevel }
+        // System voice playback provides word callbacks instead of PCM.
+        guard let macWordStart else { return 0 }
+        let age = date.timeIntervalSince(macWordStart)
+        return 0.8 * max(0, min(age / 0.04, (0.30 - age) / 0.26))
     }
 
     func selectVoice(_ voiceID: String) {
@@ -230,7 +241,7 @@ final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         current = nil
         engine.stopSpeaking(at: .immediate)
         speaking = false
-        status = "Ready"
+        status = kokoroSelected && kokoro.loading ? "Loading…" : "Ready"
         progress = 0
     }
 
@@ -271,6 +282,7 @@ final class Speech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             guard self.current === utterance else { return }
             guard range.location >= 0, range.length > 0, range.location <= self.spokenText.utf16.count,
                   range.length <= self.spokenText.utf16.count - range.location else { return }
+            self.macWordStart = Date()
             self.highlightedWord = range
             self.progress = min(1, Double(NSMaxRange(range)) / Double(utterance.speechString.utf16.count))
         }

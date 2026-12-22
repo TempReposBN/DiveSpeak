@@ -61,7 +61,7 @@ struct SpeakerPanel: View {
         if speech.speak(reply, voiceID: voiceID, speed: speed) {
             submitted = reply
             reply = ""
-            if !panel.expanded { editing = true }
+            if panel.mode == .entry { panel.show(.orb) }
         }
     }
 
@@ -90,6 +90,31 @@ struct SpeakerPanel: View {
             .help(statusHelp)
     }
 
+    private func escape() {
+        if speech.speaking || reader.enabled { stop() }
+        else { panel.show(.orb) }
+    }
+
+    private var orb: some View {
+        let stopping = speech.speaking || reader.enabled
+        let action = reader.enabled ? "Stop speech and Auto-read" : (speech.speaking ? "Stop" : "Enter reply")
+        let activate: () -> Void = {
+            if stopping { stop() } else { panel.enterReply() }
+        }
+        let settings = { panel.show(.settings) }
+        return Button(action: activate) {
+            VoiceOrb(speech: speech, reading: reader.enabled)
+        }
+        .buttonStyle(.plain)
+        .overlay(BarDragArea(secondary: settings, click: activate).accessibilityHidden(true))
+        .accessibilityLabel(Text(action))
+        .accessibilityValue(Text("\(voiceName), \(statusLabel)" + (reader.enabled ? ", Auto-read enabled" : "")))
+        .accessibilityHint("Drag to move. Right-click for voice settings.")
+        .accessibilityAction(named: "Voice settings", settings)
+        .help("\(action) · Right-click for voice settings · Drag to move\n\(statusHelp)")
+        .frame(width: PanelLayout.orb.width, height: PanelLayout.orb.height)
+    }
+
     private var disclosure: some View {
         Button { panel.toggle() } label: {
             Image(systemName: "chevron.up")
@@ -98,7 +123,7 @@ struct SpeakerPanel: View {
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel("Collapse panel")
-        .help("Compact view (⌘E)")
+        .help("Show orb (⌘E)")
     }
 
     private var voiceSettings: some View {
@@ -262,8 +287,12 @@ struct SpeakerPanel: View {
                 .accessibilityLabel("Shift-Return for a new line")
             }
             ZStack(alignment: .topLeading) {
-                ReplyEditor(text: $reply, submit: submit, stop: { if speech.speaking || reader.enabled { stop() } })
-                if reply.isEmpty {
+                ReplyEditor(text: $reply, submit: submit, stop: escape)
+                if reply.isEmpty && speech.speaking {
+                    PlaybackLine(text: speech.spokenText, highlight: speech.highlightedWord)
+                        .frame(height: 26).background(paper).padding(.horizontal, 10).padding(.top, 8)
+                        .allowsHitTesting(false)
+                } else if reply.isEmpty {
                     Text("Type or paste text here…")
                         .font(.system(size: 16)).foregroundStyle(quiet.opacity(0.84))
                         .padding(.horizontal, 13).padding(.top, 11)
@@ -437,14 +466,15 @@ struct SpeakerPanel: View {
     }
 
     var body: some View {
-        Group {
-            if panel.expanded {
+        ZStack {
+            switch panel.mode {
+            case .orb: orb
+            case .settings:
                 expanded
                     .background(wash, in: RoundedRectangle(cornerRadius: 19))
                     .overlay(RoundedRectangle(cornerRadius: 19)
                         .strokeBorder(line, lineWidth: 1).allowsHitTesting(false))
-            } else {
-                compact
+            case .entry: compact
             }
         }
         .foregroundStyle(ink)
@@ -464,36 +494,61 @@ struct SpeakerPanel: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
-            if !panel.expanded, (note.object as? NSWindow)?.title == "DiveSpeak" { editing = true }
+            if panel.mode == .entry, (note.object as? NSWindow)?.title == "DiveSpeak" { editing = true }
         }
-        .onExitCommand { if speech.speaking || reader.enabled { stop() } }
+        .onChange(of: panel.focusRequest) { _, _ in
+            if panel.mode == .entry { editing = true }
+        }
+        .onExitCommand(perform: escape)
     }
 }
 
 /// Clicks keep their normal action. Once the pointer moves, AppKit takes over
 /// the window drag, including transitions between displays and Spaces.
 private struct BarDragArea: NSViewRepresentable {
+    var secondary: (() -> Void)? = nil
     let click: () -> Void
     func makeNSView(context: Context) -> Handle { Handle() }
-    func updateNSView(_ view: Handle, context: Context) { view.click = click }
+    func updateNSView(_ view: Handle, context: Context) {
+        view.click = click
+        view.secondary = secondary
+    }
 
     final class Handle: NSView {
         var click: (() -> Void)?
+        var secondary: (() -> Void)?
         private var down: NSEvent?
+        private var pendingClick: (() -> Void)?
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func mouseDown(with event: NSEvent) { down = event }
+        override func rightMouseDown(with event: NSEvent) {
+            guard let secondary else { super.rightMouseDown(with: event); return }
+            window?.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+            secondary()
+        }
+        override func mouseDown(with event: NSEvent) {
+            if secondary != nil && event.modifierFlags.contains(.control) {
+                rightMouseDown(with: event)
+                return
+            }
+            down = event
+            pendingClick = click
+        }
         override func mouseDragged(with event: NSEvent) {
             guard let initial = down else { return }
             let a = initial.locationInWindow, b = event.locationInWindow
             guard hypot(a.x - b.x, a.y - b.y) >= 3 else { return }
             down = nil
+            pendingClick = nil
             window?.performDrag(with: initial)
         }
         override func mouseUp(with event: NSEvent) {
             guard down != nil else { return }
             down = nil
-            if bounds.contains(convert(event.locationInWindow, from: nil)) { click?() }
+            let action = pendingClick
+            pendingClick = nil
+            if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
         }
     }
 }
@@ -505,7 +560,7 @@ private struct PressStyle: ButtonStyle {
 }
 
 
-private extension Color {
+extension Color {
     init(rgb: UInt32) {
         self.init(red: Double(rgb >> 16) / 255, green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255)
     }

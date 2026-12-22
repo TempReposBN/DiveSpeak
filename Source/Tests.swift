@@ -1,6 +1,32 @@
 import AVFoundation
 import Foundation
 
+let panel = PanelLayout()
+precondition(panel.mode == .orb)
+var resized = [PanelLayout.Mode]()
+panel.resize = { resized.append($0) }
+panel.enterReply()
+panel.enterReply()
+panel.toggle()
+panel.toggle()
+precondition(resized == [.entry, .settings, .orb] && panel.focusRequest == 2)
+// Include a second display to the left and a work area smaller than twice
+// the settings panel, where an edge-anchored expansion must be clamped.
+for screen in [NSRect(x: -1440, y: 50, width: 1440, height: 900),
+               NSRect(x: 0, y: 0, width: 800, height: 600)] {
+    for x in [screen.minX, screen.midX, screen.maxX - PanelLayout.orb.width] {
+        for y in [screen.minY, screen.midY, screen.maxY - PanelLayout.orb.height] {
+            let origin = NSRect(origin: NSPoint(x: x, y: y), size: PanelLayout.orb)
+            for mode in [PanelLayout.Mode.entry, .settings, .orb] {
+                let frame = PanelLayout.frame(for: mode, anchoredAt: origin, in: screen)
+                precondition(screen.contains(frame))
+                if mode == .orb { precondition(frame == origin) }
+            }
+        }
+    }
+}
+print("Orb, repeated quick entry, settings and screen bounds passed")
+
 precondition(!Speech().speak(" \t\n"))
 precondition(Speech.utterance("   ") == nil)
 precondition(!Speech.voices.contains { $0.name == "Daniel" || $0.identifier.hasSuffix(".Daniel") })

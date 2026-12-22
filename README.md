@@ -1,11 +1,10 @@
 # DiveSpeak
 
-DiveSpeak is a floating text-to-speech bar for macOS. Paste a paragraph, press **Return**, and follow the highlighted word as you listen. You can type the next reply while the current one plays.
+<img src="docs/images/orb.png" width="232" alt="The floating DiveSpeak orb at rest, preparing a reply and speaking">
 
-<p>
-  <img src="docs/images/playing.png" width="384" alt="DiveSpeak reading See you at six, with six highlighted and the Stop button active">
-  <img src="docs/images/mandarin.png" width="384" alt="Mandarin playback in dark mode with 今天 highlighted">
-</p>
+DiveSpeak reads text aloud on your Mac. A small draggable orb sits near the edge of the screen. It grows as speech starts, moves with the voice and settles back when the reply ends. Click once to stop.
+
+Use it with [Skydive](#using-divespeak-with-skydive) or click the idle orb to type or paste a reply. Right-click for voice settings and a multiline editor.
 
 DiveSpeak works with the voices already on your Mac. For local English and Mandarin speech, you can add [Kokoro](#local-kokoro-voices). Heart and Xiaoxiao share one CPU model that stays in memory between replies. Playback starts as soon as the first chunk is ready.
 
@@ -24,24 +23,33 @@ open build/DiveSpeak.app
 
 The script creates and verifies an ad hoc signed app in `build/`. Rebuilding replaces that copy. Quit the running app before opening a new build. Run the remaining commands from the repository root.
 
-Type **See you at six.** and press **Return**. The Play button changes to Stop while DiveSpeak reads the sentence.
+Click the orb, type **See you at six.** and press **Return**. The field folds away as the reply starts. Press **⌘L** during playback to follow the highlighted words or type a new reply.
 
-<img src="docs/images/compact.png" width="384" alt="The compact bar with a sentence ready to play">
+<img src="docs/images/compact.png" width="384" alt="Quick entry with a sentence ready to play">
 
 ## Controls
 
 | To | Use |
 | --- | --- |
+| Move DiveSpeak | Drag the orb, even during playback |
+| Open quick entry | Click the idle orb or press **⌘L** in DiveSpeak |
 | Play or replace the current reply | **Return** |
-| Interrupt playback | **Esc** or **Stop** |
-| Open voice settings and the multiline editor | Click the speaker and chevron or press **⌘E** |
+| Stop speech and end any Auto-read session | Click the active orb or press **Esc** in DiveSpeak |
+| Open voice settings and the multiline editor | Right-click or Control-click the orb, or press **⌘E** |
 | Add a line in the expanded editor | **Shift-Return** |
-| Move the bar | Drag the speaker, empty field or playback text |
-| Keep the panel above other windows | **Pin** |
+| Return to the orb with a draft | Press **Esc** when idle or use the settings panel’s up chevron |
+| Keep the orb above other windows | **Pin** in settings |
+
+A white arc means the voice is getting ready. During playback, the orb follows Kokoro’s audio level or the word timing from macOS voices. It uses no microphone. With Reduce Motion enabled, the orb changes size without pulsing. A green dot means Auto-read is active, including between replies.
+
+<p>
+  <img src="docs/images/playing.png" width="384" alt="DiveSpeak reading See you at six, with six highlighted and the Stop button active">
+  <img src="docs/images/mandarin.png" width="384" alt="Mandarin playback in dark mode with 今天 highlighted">
+</p>
 
 <img src="docs/images/expanded.png" width="440" alt="Expanded DiveSpeak panel showing a bilingual draft, Heart and Xiaoxiao, speed at 1.3×, Test voice, Pin, Instructions and Auto-read">
 
-Choose **Auto** for language detection or pick an installed Mac voice. DiveSpeak remembers the voice and speed (0.7× to 1.4×). Changing voices stops playback. Hover over the speaker or expanded status for the current voice and playback details.
+Choose **Auto** for language detection or pick an installed Mac voice. DiveSpeak remembers the voice and speed (0.7× to 1.4×). Changing voices stops playback. Hover over the orb or expanded status for the current voice and playback details.
 
 ## Local Kokoro voices
 
@@ -114,7 +122,9 @@ The installer verifies the package files before installing them. Xiaoxiao is sto
 
 DiveSpeak is an independent project. [Skydive has its own system requirements](https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows), including macOS 26 or later on Mac.
 
-For occasional spoken replies, open **Instructions** in the expanded panel. Copy the [suggested instructions](Skydive%20instructions.txt) to Skydive’s custom instructions, leave the **Spoken reply** field empty and ask for a spoken reply.
+For occasional spoken replies, right-click the orb and open **Instructions**. Copy the [suggested instructions](Skydive%20instructions.txt) to Skydive’s custom instructions, leave the editor empty and ask for a spoken reply.
+
+**Upgrading from the bar?** Refresh the instructions in Skydive. The new version asks Skydive to bring DiveSpeak forward, press **⌘L** and verify that the **Spoken reply** field is empty and focused before typing. The orb itself has no hidden text field.
 
 ### Auto-read (experimental)
 
@@ -123,7 +133,7 @@ Auto-read is off by default. It uses Apple Vision to recognize new English or Ch
 1. Choose Kokoro and wait for **Ready**. Leave a harmless reply visible in Skydive.
 2. Click **Auto-read Skydive…** and select only the reply overlay in the macOS window picker. If the overlay is missing, cancel and use manual playback.
 3. Wait for **Auto-read on**. The first visible reply establishes a silent baseline. Ask for another short reply and leave it visible for several seconds.
-4. Click **Stop**, switch voices or close the panel to end the session and clear the queue.
+4. Use the up chevron to return to the orb. Click the orb with the green dot, switch voices or close the window to end the session and clear the queue.
 
 DiveSpeak checks the selected window at most once a second. It waits for stable text and filters likely duplicates. Allow about two to four seconds after a reply settles, plus synthesis time. Brief or nearly identical answers can be missed. A long pause can cause a partial reading. Manual input takes priority. Auto-read pauses before a fourth playback within 30 seconds to limit feedback.
 
@@ -137,7 +147,7 @@ Auto-read checks the selected window’s owner and discards each image after rec
 
 | Symptom | What to check |
 | --- | --- |
-| Kokoro stays on Loading or shows an error | Expand the panel for details. Run the offline `--check` command with the configured interpreter. Switch to a Mac voice to keep reading. |
+| Kokoro stays on Loading or shows an error | Right-click the orb for details. Run the offline `--check` command with the configured interpreter. Switch to a Mac voice to keep reading. |
 | The environment is inside Documents | Use the folder picker described below. Terminal and DiveSpeak can have different access. |
 | Chinese uses a Mac voice | Check that **Heart + Xiaoxiao** appears in the voice menu. Run `--check-zh` to test both languages. |
 | A highlight is slightly early or late | Mac voices report word ranges directly. Kokoro estimates timing when model tokens do not match the written words, such as numbers spoken in full. |
@@ -159,7 +169,7 @@ bash Source/build.sh --test-bridge
 bash Source/build.sh --test-reader
 ```
 
-For a live check, play a long reply, stop it midway and start another. Switch between English and Mandarin and hover over the speaker to confirm that the voice ID changes while the Kokoro worker stays the same.
+For a live check, play a long reply, stop it midway and start another. Switch between English and Mandarin and hover over the orb to confirm that the voice ID changes while the Kokoro worker stays the same.
 
 ## License
 
